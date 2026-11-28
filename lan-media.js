@@ -4,12 +4,16 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.21.2-qnap-ts462-posters';
+  var VERSION = '0.21.3-lan-priority';
   var QNAP_USER = 'SsabroS';
-  var NAS = [
-    { title: 'QNAP TS-462 — локальная сеть', host: 'http://192.168.1.62:8080' },
-    { title: 'QNAP TS-462 — внешний доступ', host: 'http://ssabros.crazedns.ru:8080' }
-  ];
+  // Один пункт в интерфейсе: сначала прямой LAN, внешний адрес — только резерв.
+  var NAS = {
+    title: 'QNAP TS-462',
+    routes: [
+      { label: 'локальная сеть', host: 'http://192.168.1.62:8080' },
+      { label: 'внешний доступ', host: 'http://ssabros.crazedns.ru:8080' }
+    ]
+  };
   var SHARE_PATH = '/Public';
   var VIDEO_EXT = /\.(mkv|mp4|m4v|avi|mov|mpg|mpeg|m2ts|mts|ts|wmv|webm|flv|vob|ogv|3gp)$/i;
   var request = Lampa.Reguest ? new Lampa.Reguest() : null;
@@ -711,17 +715,49 @@
   }
 
   function connect(nas) {
-    currentNas = nas;
+    function tryRoute(index, lastError) {
+      var route = nas.routes[index];
+      var target = {
+        title: nas.title,
+        host: route.host,
+        routeLabel: route.label
+      };
 
-    function start() {
-      note('Подключаюсь к QNAP…');
-      login(nas, function (error) {
+      if (!route) {
+        note('QNAP TS-462: ' + (lastError ? lastError.message : 'нет доступного адреса'));
+        return;
+      }
+
+      currentNas = target;
+      note('Подключаюсь к QNAP TS-462 через ' + route.label + '…');
+
+      login(target, function (error) {
         if (error) {
-          note('Авторизация QNAP: ' + error.message);
+          delete sessions[target.host];
+
+          // Ошибку неправильного пароля или 2FA не маскируем переключением адреса.
+          if (/отклонил вход|двухэтапной проверки|код QNAP/i.test(error.message || '')) {
+            qnapPassword = '';
+            note('Авторизация QNAP: ' + error.message);
+            return;
+          }
+
+          if (index + 1 < nas.routes.length) {
+            tryRoute(index + 1, error);
+            return;
+          }
+
+          note('QNAP TS-462: ' + error.message);
           return;
         }
-        showFolder(nas, SHARE_PATH, 'Public', null);
+
+        currentNas = target;
+        showFolder(target, SHARE_PATH, 'Public', null);
       });
+    }
+
+    function start() {
+      tryRoute(0, null);
     }
 
     if (qnapPassword) {
@@ -749,12 +785,10 @@
   function mainMenu() {
     Lampa.Select.show({
       title: 'QNAP TS-462',
-      items: NAS.map(function (nas) {
-        return {
-          title: nas.title,
-          action: function () { connect(nas); }
-        };
-      }),
+      items: [{
+        title: 'Открыть медиатеку',
+        action: function () { connect(NAS); }
+      }],
       onSelect: function (item) { if (item && item.action) item.action(); },
       onBack: function () { Lampa.Controller.toggle('menu'); }
     });
