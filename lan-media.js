@@ -4,11 +4,11 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.21.1-posters';
+  var VERSION = '0.21.2-qnap-ts462-posters';
   var QNAP_USER = 'SsabroS';
   var NAS = [
-    { title: 'QNAP — локальная сеть', host: 'http://192.168.1.62:8080' },
-    { title: 'QNAP — внешний адрес', host: 'http://ssabros.crazedns.ru:8080' }
+    { title: 'QNAP TS-462 — локальная сеть', host: 'http://192.168.1.62:8080' },
+    { title: 'QNAP TS-462 — внешний доступ', host: 'http://ssabros.crazedns.ru:8080' }
   ];
   var SHARE_PATH = '/Public';
   var VIDEO_EXT = /\.(mkv|mp4|m4v|avi|mov|mpg|mpeg|m2ts|mts|ts|wmv|webm|flv|vob|ogv|3gp)$/i;
@@ -530,7 +530,7 @@
       var names = stack.map(function (part) { return part.title; });
       head.empty();
       head.append($('<div></div>').text(nas.title + '  ›  ' + names.join('  ›  ')));
-      head.append($('<small></small>').text('LAN Media  ·  ' + stack[stack.length - 1].path));
+      head.append($('<small></small>').text('QNAP TS-462  ·  ' + stack[stack.length - 1].path));
     }
 
     function makeCard(title, image, kind, action) {
@@ -631,7 +631,7 @@
             self.activity.loader(false);
             self.activity.toggle();
           }
-          note('LAN Media: ' + error.message);
+          note('QNAP TS-462: ' + error.message);
           body.append($('<div class="lan-media-empty"></div>').text('Не удалось прочитать папку: ' + error.message));
           return;
         }
@@ -702,7 +702,7 @@
 
     Lampa.Activity.push({
       url: '',
-      title: 'LAN Media',
+      title: 'QNAP TS-462',
       component: 'lan_media_browser',
       nas: nas,
       path: path,
@@ -748,7 +748,7 @@
 
   function mainMenu() {
     Lampa.Select.show({
-      title: 'LAN Media ' + VERSION,
+      title: 'QNAP TS-462',
       items: NAS.map(function (nas) {
         return {
           title: nas.title,
@@ -768,7 +768,7 @@
     }
     if (window.__lan_media_home_media_button) return;
     try {
-      Lampa.Menu.addButton('🗄️', 'HOME Media', mainMenu);
+      Lampa.Menu.addButton('🗄️', 'QNAP TS-462', mainMenu);
       window.__lan_media_home_media_button = true;
       console.log('[LAN Media] ' + VERSION + ' loaded');
     } catch (e) {
