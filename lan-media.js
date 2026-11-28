@@ -1,11 +1,11 @@
 (function () {
 'use strict';
 
-if (!window.Lampa || window.__lan_media_qnap_0112_loaded) return;
-window.__lan_media_qnap_0112_loaded = true;
+if (!window.Lampa || window.__lan_media_qnap_0113_loaded) return;
+window.__lan_media_qnap_0113_loaded = true;
 window.lan_media_initialized = true;
 
-var VERSION = '0.11.2-webdav-input';
+var VERSION = '0.11.3-webdav-fix';
 var NAS = {
   qnap: { name: 'QNAP WebDAV — локальный', host: 'http://192.168.1.62:8080' },
   qnapExternal: { name: 'QNAP WebDAV — внешний', host: 'http://ssabros.crazedns.ru:8080' }
@@ -40,6 +40,15 @@ function errorToString(err, code) {
     return String(err);
   }
 }
+function restoreController() {
+  setTimeout(function () {
+    try {
+      if (Lampa.Controller && typeof Lampa.Controller.toggle === 'function') {
+        Lampa.Controller.toggle('content');
+      }
+    } catch (e) {}
+  }, 150);
+}
 function request(options, callback) {
   var url = options.url;
   var timeout = options.timeout || 20000;
@@ -70,13 +79,14 @@ function request(options, callback) {
       },
       error: function (xhr, status, error) {
         var detail = errorToString(xhr, status) || error || status || 'Ошибка запроса';
-        if (xhr && xhr.status === 0) detail = 'Сеть недоступна (status 0).';
+        if (xhr && xhr.status === 0) detail = 'Сеть недоступна (status 0). На Android WebDAV через ajax может блокироваться.';
         log('ajax error: ' + detail);
         callback(new Error(detail));
       }
     });
   }
 
+  // native only for simple GET without body
   if (!isTizen && network && typeof network.native === 'function' && method === 'GET' && !body) {
     log('trying native');
     try { network.timeout(timeout); } catch (e) {}
@@ -99,18 +109,18 @@ function askInput(title, defaultValue, callback) {
       free: true,
       nosave: true
     }, function (value) {
+      restoreController();
       callback(value);
     });
     return;
   }
-  // fallback
   var result = prompt(title, defaultValue || '');
   callback(result);
 }
 function askCredentials(callback) {
   var previous = credentials.qnap || {};
   askInput('Логин QNAP', previous.user || 'SsabroS', function (user) {
-    if (user === null || user === undefined || user === false) {
+    if (user === null || user === undefined || user === false || user === '') {
       callback(false);
       return;
     }
@@ -121,6 +131,7 @@ function askCredentials(callback) {
       }
       credentials.qnap = { user: String(user), password: String(password) };
       log('credentials set for ' + user);
+      restoreController();
       callback(true);
     });
   });
@@ -169,7 +180,7 @@ function webdavList(nas, path, callback) {
     });
     log('parsed entries: ' + entries.length);
     if (!entries.length) {
-      callback(new Error('Нет элементов. Ответ: ' + xml.slice(0, 250)));
+      callback(new Error('Нет элементов или не WebDAV. Ответ: ' + xml.slice(0, 200)));
       return;
     }
     callback(null, entries);
@@ -226,7 +237,7 @@ function mainMenu() {
       { title: NAS.qnapExternal.name + ' — ' + NAS.qnapExternal.host, action: function () { startConnect(NAS.qnapExternal); } },
       { title: 'Проверить оба адреса', action: testHosts },
       { title: 'Информация', action: function () {
-        note('Версия ' + VERSION + '. Tizen=' + isTizen + '. WebDAV. Ввод через Lampa.Input.');
+        note('Версия ' + VERSION + '. Tizen=' + isTizen + '. WebDAV. После ввода возвращает управление.');
       }}
     ],
     onSelect: function (item) { if (item && item.action) item.action(); },
