@@ -1,11 +1,11 @@
 (function () {
 'use strict';
 
-if (!window.Lampa || window.__lan_media_qnap_0103_loaded) return;
-window.__lan_media_qnap_0103_loaded = true;
+if (!window.Lampa || window.__lan_media_qnap_0104_loaded) return;
+window.__lan_media_qnap_0104_loaded = true;
 window.lan_media_initialized = true;
 
-var VERSION = '0.10.3-qnap-dual-login';
+var VERSION = '0.10.4-qnap-tizen-fix';
 var NAS = {
   qnap: { name: 'QNAP — локальный IP', type: 'qnap', host: 'http://192.168.1.62:8080' },
   qnapExternal: { name: 'QNAP — внешний адрес', type: 'qnap', host: 'http://ssabros.crazedns.ru:8080' }
@@ -16,7 +16,7 @@ var activeNas = null;
 var network = (window.Lampa && Lampa.Reguest) ? new Lampa.Reguest() : null;
 
 function note(message) {
-  Lampa.Noty.show(String(message), { time: 18000 });
+  Lampa.Noty.show(String(message), { time: 20000 });
 }
 function errorToString(err, code) {
   if (!err) return 'unknown error';
@@ -25,10 +25,8 @@ function errorToString(err, code) {
   var parts = [];
   if (err.status !== undefined) parts.push('status ' + err.status);
   if (err.statusText) parts.push(err.statusText);
-  if (err.responseText) parts.push(String(err.responseText).slice(0, 220));
-  if (err.responseJSON) parts.push(JSON.stringify(err.responseJSON).slice(0, 220));
+  if (err.responseText) parts.push(String(err.responseText).slice(0, 250));
   if (code) parts.push('code ' + code);
-  if (err.exception) parts.push(String(err.exception));
   try {
     if (parts.length) return parts.join(' | ');
     return JSON.stringify(err).slice(0, 300);
@@ -46,15 +44,15 @@ function request(options, callback) {
   }
   var timeout = options.timeout || 20000;
 
-  if (network && typeof network.native === 'function') {
+  // On Tizen / non-Android prefer $.ajax (native may not exist or fail differently)
+  var useNative = network && typeof network.native === 'function' && !/tizen|webos|lg/i.test(navigator.userAgent || '');
+
+  if (useNative) {
     try { network.timeout(timeout); } catch (e) {}
     network.native(url, function (raw) {
       callback(null, raw);
     }, function (err, code) {
       var msg = errorToString(err, code);
-      if (!code && /0|timeout|network|CORS|failed|status 0/i.test(msg)) {
-        msg += ' — сеть/CORS. На Android используется native.';
-      }
       console.error('[LAN Media] native error:', err, code);
       callback(new Error(msg));
     }, null, { dataType: 'text' });
@@ -68,7 +66,7 @@ function request(options, callback) {
     options.success = function (data) { callback(null, data); };
     options.error = function (xhr, status, error) {
       var detail = errorToString(xhr, status) || error || status || 'Ошибка запроса';
-      if (xhr && xhr.status === 0) detail = 'CORS или сеть недоступна (status 0). На веб-версии нужен Android-приложение или прокси.';
+      if (xhr && xhr.status === 0) detail = 'Сеть недоступна (status 0). На Tizen проверь адрес в браузере ТВ.';
       callback(new Error(detail));
     };
     $.ajax(options);
@@ -76,18 +74,12 @@ function request(options, callback) {
   }
   callback(new Error('Lampa.Reguest и jQuery недоступны'));
 }
-function parseJson(raw, callback) {
-  if (raw && typeof raw === 'object') {
-    callback(null, raw);
-    return;
-  }
-  try {
-    callback(null, JSON.parse(String(raw)));
-  } catch (e) {
-    callback(new Error('Ответ не JSON: ' + String(raw).slice(0, 280)));
-  }
+function parseXmlField(xml, tag) {
+  var m = String(xml).match(new RegExp('<' + tag + '[^>]*>([\\s\\S]*?)<\\/' + tag + '>', 'i'));
+  if (!m) return '';
+  return m[1].replace(/<!\[CDATA\[|\]\]>/g, '').trim();
 }
-function askCredentials(nas) {
+function askCredentials() {
   var previous = credentials.qnap || {};
   var user = prompt('Логин QNAP:', previous.user || 'SsabroS');
   if (user === null) return false;
@@ -108,19 +100,31 @@ function encodePwd(password) {
     return null;
   }
 }
-function tryQnapLogin(nas, usePlain, callback) {
+function tryQnapLoginVariant(nas, variant, callback) {
   var auth = credentials.qnap;
-  var data = { user: auth.user, serviceKey: 1 };
-  if (usePlain) {
+  var data = { user: auth.user };
+  var label = variant;
+
+  if (variant === 'encoded') {
+    data.pwd = encodePwd(auth.password);
+    data.serviceKey = 1;
+  } else if (variant === 'plain') {
+    data.plain_pwd = auth.password;
+    data.serviceKey = 1;
+  } else if (variant === 'encoded-noservice') {
+    data.pwd = encodePwd(auth.password);
+  } else if (variant === 'plain-noservice') {
     data.plain_pwd = auth.password;
   } else {
-    var encoded = encodePwd(auth.password);
-    if (!encoded) {
-      callback(new Error('Не удалось закодировать пароль'));
-      return;
-    }
-    data.pwd = encoded;
+    callback(new Error('unknown variant'));
+    return;
   }
+
+  if (!data.pwd && !data.plain_pwd) {
+    callback(new Error('empty password param'));
+    return;
+  }
+
   request({
     url: nas.host + '/cgi-bin/authLogin.cgi',
     method: 'GET',
@@ -128,31 +132,36 @@ function tryQnapLogin(nas, usePlain, callback) {
   }, function (error, raw) {
     if (error) { callback(error); return; }
     var xml = String(raw);
-    var passed = (xml.match(/<authPassed[^>]*>([\s\S]*?)<\/authPassed>/i) || [])[1];
-    var sid = (xml.match(/<authSid[^>]*>([\s\S]*?)<\/authSid>/i) || [])[1];
-    sid = sid ? sid.replace(/<!\[CDATA\[|\]\]>/g, '').trim() : '';
-    var method = usePlain ? 'plain_pwd' : 'encoded';
-    console.log('[LAN Media] QNAP login (' + method + '): authPassed=' + String(passed || 'missing').trim() + ', sid=' + (sid ? 'yes' : 'no'));
-    if (String(passed || '').trim() === '1' && sid) {
+    var passed = parseXmlField(xml, 'authPassed');
+    var sid = parseXmlField(xml, 'authSid');
+    var errCode = parseXmlField(xml, 'errorValue') || parseXmlField(xml, 'error');
+    console.log('[LAN Media] QNAP login (' + label + '): passed=' + (passed || 'missing') + ', sid=' + (sid ? 'yes' : 'no') + ', err=' + (errCode || '-'));
+    if (passed === '1' && sid) {
       sessions.qnap = sid;
       callback(null);
       return;
     }
-    var safeXml = xml.replace(/(<authSid[^>]*>)[\s\S]*?(<\/authSid>)/i, '$1[REDACTED]$2');
-    callback(new Error('Login failed (' + method + '). Ответ: ' + safeXml.slice(0, 280)));
+    var safe = xml.replace(/(<authSid[^>]*>)[\s\S]*?(<\/authSid>)/i, '$1[REDACTED]$2');
+    callback(new Error(label + ' failed. errCode=' + (errCode || 'none') + ' | ' + safe.slice(0, 220)));
   });
 }
 function qnapLogin(callback) {
   var nas = activeNas || NAS.qnap;
-  // Сначала классический encoded, при неудаче — plain_pwd
-  tryQnapLogin(nas, false, function (err1) {
-    if (!err1) { callback(null); return; }
-    console.warn('[LAN Media] encoded login failed, trying plain_pwd…');
-    tryQnapLogin(nas, true, function (err2) {
-      if (!err2) { callback(null); return; }
-      callback(new Error('Auth failed both ways. Encoded: ' + errorToString(err1) + ' | Plain: ' + errorToString(err2)));
+  var variants = ['encoded', 'plain', 'encoded-noservice', 'plain-noservice'];
+  var idx = 0;
+  function next(lastErr) {
+    if (idx >= variants.length) {
+      callback(lastErr || new Error('all login variants failed'));
+      return;
+    }
+    var v = variants[idx++];
+    tryQnapLoginVariant(nas, v, function (err) {
+      if (!err) { callback(null); return; }
+      console.warn('[LAN Media] variant ' + v + ' failed:', err.message);
+      next(err);
     });
-  });
+  }
+  next();
 }
 function qnapTree(node, callback) {
   var nas = activeNas || NAS.qnap;
@@ -169,7 +178,7 @@ function qnapTree(node, callback) {
         (data && Array.isArray(data.data) ? data.data :
         (data && Array.isArray(data.tree) ? data.tree : null)));
       if (!entries) {
-        callback(new Error('QNAP ответил, но формат неизвестен: ' + JSON.stringify(data).slice(0, 350)));
+        callback(new Error('QNAP ответил, но формат неизвестен: ' + JSON.stringify(data).slice(0, 300)));
         return;
       }
       callback(null, entries.map(function (entry) {
@@ -233,7 +242,7 @@ function mainMenu() {
       }},
       { title: 'Проверить оба адреса (HTTP)', action: testHosts },
       { title: 'Информация', action: function () {
-        note('Версия ' + VERSION + '. Два способа входа (encoded + plain_pwd). Пароль только в памяти. Лучше на Android.');
+        note('Версия ' + VERSION + '. 4 варианта логина. На Tizen используется $.ajax. Пароль только в памяти.');
       }}
     ],
     onSelect: function (item) { if (item && item.action) item.action(); },
