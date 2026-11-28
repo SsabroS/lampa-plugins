@@ -5,10 +5,10 @@ if (!window.Lampa || window.__lan_media_qnap_0120_loaded) return;
 window.__lan_media_qnap_0120_loaded = true;
 window.lan_media_initialized = true;
 
-var VERSION = '0.12.0-settings';
+var VERSION = '0.13.0-webdav-5006';
 var NAS = {
-  qnap: { name: 'QNAP WebDAV — локальный', host: 'http://192.168.1.62:8080' },
-  qnapExternal: { name: 'QNAP WebDAV — внешний', host: 'http://ssabros.crazedns.ru:8080' }
+  qnap: { name: 'QNAP WebDAV HTTP — локальный', host: 'http://192.168.1.62:5006' },
+  qnapExternal: { name: 'QNAP WebDAV HTTP — внешний', host: 'http://ssabros.crazedns.ru:5006' }
 };
 var activeNas = null;
 var network = (window.Lampa && Lampa.Reguest) ? new Lampa.Reguest() : null;
@@ -74,7 +74,9 @@ function request(options, callback) {
       },
       error: function (xhr, status, error) {
         var detail = errorToString(xhr, status) || error || status || 'Ошибка запроса';
-        if (xhr && xhr.status === 0) detail = 'Сеть недоступна (status 0).';
+        if (xhr && xhr.status === 0) detail = 'status 0: браузер не получил HTTP-ответ (возможны CORS/preflight или отсутствие сетевого доступа).';
+        else if (xhr && xhr.status === 401) detail = 'HTTP 401: WebDAV требует авторизацию или логин/пароль не подходят.';
+        else if (xhr && xhr.status === 403) detail = 'HTTP 403: WebDAV-служба ответила, но запретила доступ. Проверь WebDAV permissions, права общей папки и IP Access Protection в QNAP.';
         log('ajax error: ' + detail);
         callback(new Error(detail));
       }
@@ -127,19 +129,28 @@ function webdavList(nas, path, callback) {
     var xml = String(raw || '');
     log('webdav response length=' + xml.length + ' start=' + xml.slice(0, 120));
     var entries = [];
-    var responses = xml.split(/<D:response|<d:response/i).slice(1);
-    responses.forEach(function (block) {
-      var href = (block.match(/<(?:D:)?href[^>]*>([\s\S]*?)<\/(?:D:)?href>/i) || [])[1];
-      if (!href) return;
-      href = href.replace(/<!\[CDATA\[|\]\]>/g, '').trim();
-      var name = decodeURIComponent(href.split('/').filter(Boolean).pop() || href);
-      var isDir = /<(?:D:)?collection/i.test(block);
-      if (href === path || href === path + '/' || name === '.' || name === '..') return;
-      entries.push({ name: name, path: href, dir: isDir });
+    var blocks = xml.split(/<(?:[A-Za-z0-9_.-]+:)?response\b/i).slice(1);
+    var currentPath = String(path || '/').replace(/\/$/, '') || '/';
+    blocks.forEach(function (block) {
+      var hrefMatch = block.match(/<(?:[A-Za-z0-9_.-]+:)?href\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_.-]+:)?href\s*>/i);
+      if (!hrefMatch) return;
+      var href = hrefMatch[1].replace(/<!\[CDATA\[|\]\]>/g, '').trim();
+      href = href.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+      var hrefPath = href.replace(/^https?:\/\/[^/]+/i, '');
+      if (!hrefPath) hrefPath = '/';
+      var normalizedPath = hrefPath.replace(/\/$/, '') || '/';
+      if (normalizedPath === currentPath) return;
+      var segments = hrefPath.split('/').filter(Boolean);
+      var last = segments.length ? segments[segments.length - 1] : '';
+      var name = last;
+      try { name = decodeURIComponent(last); } catch (e) {}
+      if (!name || name === '.' || name === '..') return;
+      var isDir = /<(?:[A-Za-z0-9_.-]+:)?collection\b/i.test(block);
+      entries.push({ name: name, path: hrefPath, dir: isDir });
     });
     log('parsed entries: ' + entries.length);
     if (!entries.length) {
-      callback(new Error('Нет элементов или не WebDAV. Ответ: ' + xml.slice(0, 200)));
+      callback(new Error('WebDAV ответ получен, но элементы не найдены. HTTP-служба доступна; проверь WebDAV-корень и права общей папки. Ответ: ' + xml.slice(0, 220)));
       return;
     }
     callback(null, entries);
@@ -199,7 +210,7 @@ function mainMenu() {
         note('Логин и пароль задаются в Настройки → LAN Media');
       }},
       { title: 'Информация', action: function () {
-        note('Версия ' + VERSION + '. Логин/пароль в Настройках. WebDAV.');
+        note('Версия ' + VERSION + '. WebDAV HTTP на порту 5006. Логин/пароль в Настройках.');
       }}
     ],
     onSelect: function (item) { if (item && item.action) item.action(); },
@@ -210,9 +221,20 @@ function testHosts() {
   var targets = [NAS.qnap, NAS.qnapExternal];
   var pending = targets.length;
   var results = [];
+  var auth = getAuthHeader();
   targets.forEach(function (nas) {
-    request({ url: nas.host + '/', method: 'GET', timeout: 10000 }, function (error) {
-      results.push(nas.name + ': ' + (error ? errorToString(error) : 'OK'));
+    var headers = { Depth: '0' };
+    if (auth) headers.Authorization = auth;
+    request({
+      url: nas.host.replace(/\/$/, '') + '/',
+      method: 'PROPFIND',
+      headers: headers,
+      body: '<?xml version="1.0" encoding="utf-8"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/></D:prop></D:propfind>',
+      contentType: 'application/xml',
+      timeout: 10000
+    }, function (error, raw) {
+      var result = error ? errorToString(error) : 'WebDAV ответ получен (' + String(raw || '').length + ' байт)';
+      results.push(nas.name + ': ' + result);
       pending--;
       if (!pending) note(results.join(' | '));
     });
