@@ -1,0 +1,13 @@
+services:
+  qnap-media-info:
+    build: .
+    container_name: qnap-media-info
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      MEDIA_ROOT: /media
+      API_KEY: ${FFPROBE_API_KEY:?Set FFPROBE_API_KEY in the .env file}
+      PORT: "8787"
+    volumes:
+      - ${QNAP_PUBLIC_PATH:-/share/Public}:/media:ro
