@@ -1,16 +1,15 @@
 (function () {
 'use strict';
 
-if (!window.Lampa || window.__lan_media_qnap_0113_loaded) return;
-window.__lan_media_qnap_0113_loaded = true;
+if (!window.Lampa || window.__lan_media_qnap_0120_loaded) return;
+window.__lan_media_qnap_0120_loaded = true;
 window.lan_media_initialized = true;
 
-var VERSION = '0.11.3-webdav-fix';
+var VERSION = '0.12.0-settings';
 var NAS = {
   qnap: { name: 'QNAP WebDAV — локальный', host: 'http://192.168.1.62:8080' },
   qnapExternal: { name: 'QNAP WebDAV — внешний', host: 'http://ssabros.crazedns.ru:8080' }
 };
-var credentials = {};
 var activeNas = null;
 var network = (window.Lampa && Lampa.Reguest) ? new Lampa.Reguest() : null;
 var isTizen = /tizen|Tizen/i.test(navigator.userAgent || '');
@@ -40,14 +39,10 @@ function errorToString(err, code) {
     return String(err);
   }
 }
-function restoreController() {
-  setTimeout(function () {
-    try {
-      if (Lampa.Controller && typeof Lampa.Controller.toggle === 'function') {
-        Lampa.Controller.toggle('content');
-      }
-    } catch (e) {}
-  }, 150);
+function getCredentials() {
+  var user = (Lampa.Storage && Lampa.Storage.field) ? Lampa.Storage.field('lanmedia_user') : '';
+  var password = (Lampa.Storage && Lampa.Storage.field) ? Lampa.Storage.field('lanmedia_password') : '';
+  return { user: user || '', password: password || '' };
 }
 function request(options, callback) {
   var url = options.url;
@@ -79,14 +74,13 @@ function request(options, callback) {
       },
       error: function (xhr, status, error) {
         var detail = errorToString(xhr, status) || error || status || 'Ошибка запроса';
-        if (xhr && xhr.status === 0) detail = 'Сеть недоступна (status 0). На Android WebDAV через ajax может блокироваться.';
+        if (xhr && xhr.status === 0) detail = 'Сеть недоступна (status 0).';
         log('ajax error: ' + detail);
         callback(new Error(detail));
       }
     });
   }
 
-  // native only for simple GET without body
   if (!isTizen && network && typeof network.native === 'function' && method === 'GET' && !body) {
     log('trying native');
     try { network.timeout(timeout); } catch (e) {}
@@ -101,48 +95,13 @@ function request(options, callback) {
   }
   doAjax();
 }
-function askInput(title, defaultValue, callback) {
-  if (Lampa.Input && typeof Lampa.Input.edit === 'function') {
-    Lampa.Input.edit({
-      title: title,
-      value: defaultValue || '',
-      free: true,
-      nosave: true
-    }, function (value) {
-      restoreController();
-      callback(value);
-    });
-    return;
-  }
-  var result = prompt(title, defaultValue || '');
-  callback(result);
-}
-function askCredentials(callback) {
-  var previous = credentials.qnap || {};
-  askInput('Логин QNAP', previous.user || 'SsabroS', function (user) {
-    if (user === null || user === undefined || user === false || user === '') {
-      callback(false);
-      return;
-    }
-    askInput('Пароль QNAP', '', function (password) {
-      if (password === null || password === undefined || password === false) {
-        callback(false);
-        return;
-      }
-      credentials.qnap = { user: String(user), password: String(password) };
-      log('credentials set for ' + user);
-      restoreController();
-      callback(true);
-    });
-  });
-}
 function showError(stage, error) {
   var message = '[' + stage + '] ' + errorToString(error);
   log('ERROR ' + message);
   note(message);
 }
 function getAuthHeader() {
-  var auth = credentials.qnap || {};
+  var auth = getCredentials();
   if (!auth.user) return '';
   try {
     return 'Basic ' + btoa(unescape(encodeURIComponent(auth.user + ':' + (auth.password || ''))));
@@ -214,6 +173,11 @@ function openFolder(entry) {
   });
 }
 function connectNas(nas) {
+  var auth = getCredentials();
+  if (!auth.user) {
+    note('Сначала заполни логин и пароль в Настройки → LAN Media');
+    return;
+  }
   activeNas = nas;
   note('Подключение к ' + nas.host + '…');
   webdavList(nas, '/', function (error, entries) {
@@ -222,22 +186,20 @@ function connectNas(nas) {
     showEntries(nas.name, entries, mainMenu);
   });
 }
-function startConnect(nas) {
-  askCredentials(function (ok) {
-    if (ok) connectNas(nas);
-    else note('Ввод отменён');
-  });
-}
 function mainMenu() {
   log('mainMenu opened');
+  var auth = getCredentials();
   Lampa.Select.show({
     title: 'LAN Media ' + VERSION,
     items: [
-      { title: NAS.qnap.name + ' — ' + NAS.qnap.host, action: function () { startConnect(NAS.qnap); } },
-      { title: NAS.qnapExternal.name + ' — ' + NAS.qnapExternal.host, action: function () { startConnect(NAS.qnapExternal); } },
+      { title: NAS.qnap.name + ' — ' + NAS.qnap.host, action: function () { connectNas(NAS.qnap); } },
+      { title: NAS.qnapExternal.name + ' — ' + NAS.qnapExternal.host, action: function () { connectNas(NAS.qnapExternal); } },
       { title: 'Проверить оба адреса', action: testHosts },
+      { title: 'Логин: ' + (auth.user || 'не задан'), action: function () {
+        note('Логин и пароль задаются в Настройки → LAN Media');
+      }},
       { title: 'Информация', action: function () {
-        note('Версия ' + VERSION + '. Tizen=' + isTizen + '. WebDAV. После ввода возвращает управление.');
+        note('Версия ' + VERSION + '. Логин/пароль в Настройках. WebDAV.');
       }}
     ],
     onSelect: function (item) { if (item && item.action) item.action(); },
@@ -255,6 +217,32 @@ function testHosts() {
       if (!pending) note(results.join(' | '));
     });
   });
+}
+function registerSettings() {
+  if (!Lampa.SettingsApi || typeof Lampa.SettingsApi.addComponent !== 'function') {
+    log('SettingsApi unavailable');
+    return;
+  }
+  try {
+    Lampa.SettingsApi.addComponent({
+      component: 'lanmedia',
+      name: 'LAN Media',
+      icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M4 4h16v4H4V4zm0 6h16v10H4V10zm2 2v6h12v-6H6z"/></svg>'
+    });
+    Lampa.SettingsApi.addParam({
+      component: 'lanmedia',
+      param: { name: 'lanmedia_user', type: 'input', placeholder: 'SsabroS', default: '' },
+      field: { name: 'Логин QNAP', description: 'Имя пользователя для WebDAV' }
+    });
+    Lampa.SettingsApi.addParam({
+      component: 'lanmedia',
+      param: { name: 'lanmedia_password', type: 'input', placeholder: '******', default: '' },
+      field: { name: 'Пароль QNAP', description: 'Пароль (хранится в настройках Lampa)' }
+    });
+    log('Settings registered');
+  } catch (e) {
+    log('Settings error: ' + errorToString(e));
+  }
 }
 function addButton(attempt) {
   attempt = attempt || 0;
@@ -277,11 +265,15 @@ function addButton(attempt) {
     if (attempt < 40) setTimeout(function () { addButton(attempt + 1); }, 400);
   }
 }
-if (window.appready) addButton(0);
+function init() {
+  registerSettings();
+  addButton(0);
+}
+if (window.appready) init();
 else if (Lampa.Listener && typeof Lampa.Listener.follow === 'function') {
   Lampa.Listener.follow('app', function (event) {
-    if (event && event.type === 'ready') addButton(0);
+    if (event && event.type === 'ready') init();
   });
-  setTimeout(function () { addButton(0); }, 2000);
-} else addButton(0);
+  setTimeout(init, 2000);
+} else init();
 })();
