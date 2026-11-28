@@ -866,7 +866,7 @@
     function registerLang() {
         try {
             Lampa.Lang.add({
-                lan_media_safe_log_collector_title:        { ru: 'Сборщик логов',               en: 'Log collector' },
+                lan_media_safe_log_collector_title:        { ru: 'Безопасный сборщик логов',     en: 'Safe log collector' },
                 lan_media_safe_log_collector_enabled:      { ru: 'Включить',                    en: 'Enable' },
                 lan_media_safe_log_collector_enabled_desc: { ru: 'Отправлять логи на ПК через LAN', en: 'Stream logs over LAN to the dev machine' },
                 lan_media_safe_log_collector_endpoint:     { ru: 'Endpoint',                    en: 'Endpoint' },
