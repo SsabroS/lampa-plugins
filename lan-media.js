@@ -5,7 +5,7 @@ if (!window.Lampa || window.__lan_media_qnap_0120_loaded) return;
 window.__lan_media_qnap_0120_loaded = true;
 window.lan_media_initialized = true;
 
-var VERSION = '0.13.0-webdav-5006';
+var VERSION = '0.13.1-android-native-propfind';
 var NAS = {
   qnap: { name: 'QNAP WebDAV HTTP — локальный', host: 'http://192.168.1.62:5006' },
   qnapExternal: { name: 'QNAP WebDAV HTTP — внешний', host: 'http://ssabros.crazedns.ru:5006' }
@@ -13,6 +13,7 @@ var NAS = {
 var activeNas = null;
 var network = (window.Lampa && Lampa.Reguest) ? new Lampa.Reguest() : null;
 var isTizen = /tizen|Tizen/i.test(navigator.userAgent || '');
+var isAndroidNative = typeof AndroidJS !== 'undefined' && AndroidJS && typeof AndroidJS.httpReq === 'function';
 
 function log(msg, extra) {
   console.log('[LAN Media ' + VERSION + '] ' + msg, extra || '');
@@ -50,7 +51,14 @@ function request(options, callback) {
   var method = options.method || 'GET';
   var headers = options.headers || {};
   var body = options.body || null;
-  log('request ' + method + ' ' + url + ' (tizen=' + isTizen + ')');
+  log('request ' + method + ' ' + url + ' (androidNative=' + isAndroidNative + ', tizen=' + isTizen + ')');
+
+  function describeHttpError(message) {
+    if (/\b401\b/.test(message)) return 'HTTP 401: WebDAV требует авторизацию или логин/пароль не подходят.';
+    if (/\b403\b/.test(message)) return 'HTTP 403: WebDAV-служба ответила, но запретила доступ. Проверь WebDAV permissions, права общей папки и IP Access Protection в QNAP.';
+    if (/status 0|network|connection|CORS|preflight/i.test(message)) return 'Нет HTTP-ответа: проверь сеть, DNS и доступность WebDAV; для браузерной версии также возможен CORS.';
+    return message || 'Ошибка запроса';
+  }
 
   function doAjax() {
     if (!window.$ || !$.ajax) {
@@ -73,28 +81,36 @@ function request(options, callback) {
         callback(null, data);
       },
       error: function (xhr, status, error) {
-        var detail = errorToString(xhr, status) || error || status || 'Ошибка запроса';
-        if (xhr && xhr.status === 0) detail = 'status 0: браузер не получил HTTP-ответ (возможны CORS/preflight или отсутствие сетевого доступа).';
-        else if (xhr && xhr.status === 401) detail = 'HTTP 401: WebDAV требует авторизацию или логин/пароль не подходят.';
-        else if (xhr && xhr.status === 403) detail = 'HTTP 403: WebDAV-служба ответила, но запретила доступ. Проверь WebDAV permissions, права общей папки и IP Access Protection в QNAP.';
+        var detail = describeHttpError(errorToString(xhr, status) || error || status || '');
         log('ajax error: ' + detail);
         callback(new Error(detail));
       }
     });
   }
 
-  if (!isTizen && network && typeof network.native === 'function' && method === 'GET' && !body) {
-    log('trying native');
+  // Android Lampa has a native OkHttp bridge. Current AndroidJS supports
+  // arbitrary verbs (including PROPFIND), headers and an XML request body.
+  // Use it to avoid WebView CORS/preflight restrictions.
+  if (isAndroidNative && network && typeof network.native === 'function') {
+    log('using Android native HTTP bridge');
     try { network.timeout(timeout); } catch (e) {}
     network.native(url, function (raw) {
-      log('native success');
+      log('Android native success, response length=' + (raw ? String(raw).length : 0));
       callback(null, raw);
     }, function (err, code) {
-      log('native failed: ' + errorToString(err, code) + ', fallback to ajax');
-      doAjax();
-    }, null, { dataType: 'text' });
+      var detail = describeHttpError(errorToString(err, code));
+      log('Android native error: ' + detail);
+      callback(new Error(detail));
+    }, body, {
+      type: method,
+      headers: headers,
+      timeout: timeout,
+      dataType: 'text',
+      contentType: options.contentType || ''
+    });
     return;
   }
+
   doAjax();
 }
 function showError(stage, error) {
