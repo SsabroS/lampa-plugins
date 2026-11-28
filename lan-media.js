@@ -5,7 +5,7 @@ if (!window.Lampa || window.__lan_media_qnap_0120_loaded) return;
 window.__lan_media_qnap_0120_loaded = true;
 window.lan_media_initialized = true;
 
-var VERSION = '0.13.1-android-native-propfind';
+var VERSION = '0.13.2-qnap-public-root';
 var NAS = {
   qnap: { name: 'QNAP WebDAV HTTP — локальный', host: 'http://192.168.1.62:5006' },
   qnapExternal: { name: 'QNAP WebDAV HTTP — внешний', host: 'http://ssabros.crazedns.ru:5006' }
@@ -207,7 +207,7 @@ function connectNas(nas) {
   }
   activeNas = nas;
   note('Подключение к ' + nas.host + '…');
-  webdavList(nas, '/', function (error, entries) {
+  webdavList(nas, '/Public/', function (error, entries) {
     if (error) { showError('WebDAV', error); return; }
     note('Список получен: ' + entries.length);
     showEntries(nas.name, entries, mainMenu);
@@ -226,7 +226,7 @@ function mainMenu() {
         note('Логин и пароль задаются в Настройки → LAN Media');
       }},
       { title: 'Информация', action: function () {
-        note('Версия ' + VERSION + '. WebDAV HTTP на порту 5006. Логин/пароль в Настройках.');
+        note('Версия ' + VERSION + '. WebDAV HTTP на порту 5006. Начальная папка: Public. Логин/пароль в Настройках.');
       }}
     ],
     onSelect: function (item) { if (item && item.action) item.action(); },
@@ -242,7 +242,7 @@ function testHosts() {
     var headers = { Depth: '0' };
     if (auth) headers.Authorization = auth;
     request({
-      url: nas.host.replace(/\/$/, '') + '/',
+      url: nas.host.replace(/\/$/, '') + '/Public/',
       method: 'PROPFIND',
       headers: headers,
       body: '<?xml version="1.0" encoding="utf-8"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/></D:prop></D:propfind>',
