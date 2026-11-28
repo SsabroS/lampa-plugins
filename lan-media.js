@@ -5,8 +5,8 @@
   window.__lan_media_jellyfin_loader_0150 = true;
   window.lan_media_initialized = true;
 
-  var VERSION = '0.15.0-jellyfin-loader';
-  var SOURCE = 'https://lampaplugins.github.io/store/pavelpikta/jellyfin.js';
+  var VERSION = '0.16.0-jellyfin-extended';
+  var SOURCE = 'https://cdn.jsdelivr.net/gh/lampaplugins/store@ff4d55e22ef840fc82c368021eda4574189a4207/wmajiug3e/jellyfin.js';
 
   function report(message) {
     try {
@@ -18,7 +18,7 @@
   // The Jellyfin plugin already waits for Lampa app-ready and guards against
   // duplicate initialization. Load its maintained upstream source unchanged.
   if (window.__jellyfinPlugin_loaded) {
-    report('Jellyfin plugin уже загружен');
+    report('Jellyfin Extended уже загружен');
     return;
   }
 
@@ -26,11 +26,11 @@
   script.src = SOURCE;
   script.async = false;
   script.onload = function () {
-    console.log('[LAN Media ' + VERSION + '] Jellyfin source loaded');
+    console.log('[LAN Media ' + VERSION + '] Jellyfin Extended source loaded');
   };
   script.onerror = function () {
     window.__lan_media_jellyfin_loader_0150 = false;
-    report('Не удалось загрузить Jellyfin-плагин. Проверь доступ к lampaplugins.github.io');
+    report('Не удалось загрузить Jellyfin Extended. Проверь доступ к lampaplugins.github.io');
   };
 
   (document.head || document.documentElement).appendChild(script);
