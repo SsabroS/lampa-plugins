@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.20.1-home-media';
+  var VERSION = '0.20.2-auth-fix';
   var QNAP_USER = 'SsabroS';
   var NAS = [
     { title: 'QNAP — локальная сеть', host: 'http://192.168.1.62:8080' },
@@ -111,10 +111,11 @@
       return;
     }
 
+    // QNAP ordinary login uses only username + Base64 password.
+    // serviceKey=1 is used for the separate two-step verification flow.
     httpGet(nas, '/cgi-bin/authLogin.cgi', {
       user: QNAP_USER,
-      pwd: encoded,
-      serviceKey: 1
+      pwd: encoded
     }, function (error, raw) {
       if (error) {
         callback(error);
@@ -126,9 +127,27 @@
         sessions[nas.host] = sid;
         callback(null, sid);
       } else {
-        var code = xmlValue(raw, 'errorValue') || xmlValue(raw, 'error') || 'не указан';
+        var twoStep = xmlValue(raw, 'need_2sv');
+        var errorCode = xmlValue(raw, 'errorValue') || xmlValue(raw, 'error');
         qnapPassword = '';
-        callback(new Error('QNAP отклонил авторизацию. Код: ' + code));
+
+        if (twoStep === '1') {
+          callback(new Error('QNAP требует код двухэтапной проверки (2FA). Ввод кода пока не подключён.'));
+          return;
+        }
+
+        if (passed === '0' || errorCode) {
+          callback(new Error('QNAP отклонил вход. Код QNAP: ' + (errorCode || 'не указан') + '. Проверь пароль и имя пользователя.'));
+          return;
+        }
+
+        var safeResponse = String(raw || '');
+        var sidStart = safeResponse.indexOf('<authSid');
+        if (sidStart >= 0) {
+          var sidEnd = safeResponse.indexOf('</authSid>', sidStart);
+          if (sidEnd >= 0) safeResponse = safeResponse.slice(0, sidStart) + '<authSid>[скрыт]</authSid>' + safeResponse.slice(sidEnd + 10);
+        }
+        callback(new Error('Неожиданный ответ QNAP на авторизацию: ' + (safeResponse.slice(0, 220) || 'пустой ответ')));
       }
     });
   }
