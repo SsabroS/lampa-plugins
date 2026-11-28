@@ -1,10 +1,10 @@
 (function () {
   'use strict';
 
-  if (!window.Lampa || window.__lan_media_qnap_mvp_loaded) return;
-  window.__lan_media_qnap_mvp_loaded = true;
+  if (!window.Lampa || window.__lan_media_home_media_loaded) return;
+  window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.20.0-qnap-mvp';
+  var VERSION = '0.20.1-home-media';
   var QNAP_USER = 'SsabroS';
   var NAS = [
     { title: 'QNAP — локальная сеть', host: 'http://192.168.1.62:8080' },
@@ -15,21 +15,14 @@
   var request = Lampa.Reguest ? new Lampa.Reguest() : null;
   var currentNas = null;
   var sessions = {};
+  var qnapPassword = '';
 
   function note(message) {
     Lampa.Noty.show(String(message), { time: 10000 });
   }
 
   function getPassword() {
-    try {
-      return String(
-        (Lampa.Storage && Lampa.Storage.field && Lampa.Storage.field('lanmedia_password')) ||
-        (Lampa.Storage && Lampa.Storage.get && Lampa.Storage.get('lanmedia_password')) ||
-        ''
-      );
-    } catch (e) {
-      return '';
-    }
+    return qnapPassword;
   }
 
   function encodeQuery(data) {
@@ -106,7 +99,7 @@
 
     var password = getPassword();
     if (!password) {
-      note('Введи пароль QNAP в Настройки → LAN Media');
+      note('Сначала введи пароль QNAP');
       return;
     }
 
@@ -134,6 +127,7 @@
         callback(null, sid);
       } else {
         var code = xmlValue(raw, 'errorValue') || xmlValue(raw, 'error') || 'не указан';
+        qnapPassword = '';
         callback(new Error('QNAP отклонил авторизацию. Код: ' + code));
       }
     });
@@ -298,13 +292,37 @@
 
   function connect(nas) {
     currentNas = nas;
-    note('Подключаюсь к QNAP…');
-    login(nas, function (error) {
-      if (error) {
-        note('Авторизация QNAP: ' + error.message);
+
+    function start() {
+      note('Подключаюсь к QNAP…');
+      login(nas, function (error) {
+        if (error) {
+          note('Авторизация QNAP: ' + error.message);
+          return;
+        }
+        showFolder(nas, SHARE_PATH, 'Public', null);
+      });
+    }
+
+    if (qnapPassword) {
+      start();
+      return;
+    }
+
+    Lampa.Input.edit({
+      title: 'Пароль QNAP (' + QNAP_USER + ')',
+      value: '',
+      free: true,
+      nosave: true,
+      nomic: true,
+      password: true
+    }, function (value) {
+      qnapPassword = String(value || '');
+      if (!qnapPassword) {
+        note('Пароль не введён');
         return;
       }
-      showFolder(nas, SHARE_PATH, 'Public', null);
+      start();
     });
   }
 
@@ -322,34 +340,16 @@
     });
   }
 
-  function addSettings() {
-    if (!Lampa.SettingsApi || typeof Lampa.SettingsApi.addComponent !== 'function') return;
-    try {
-      Lampa.SettingsApi.addComponent({
-        component: 'lanmedia',
-        name: 'LAN Media',
-        icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M4 4h16v4H4V4zm0 6h16v10H4V10zm2 2v6h12v-6H6z"/></svg>'
-      });
-      Lampa.SettingsApi.addParam({
-        component: 'lanmedia',
-        param: { name: 'lanmedia_password', type: 'input', placeholder: 'Пароль QNAP', default: '' },
-        field: { name: 'Пароль QNAP', description: 'Логин задан в плагине: ' + QNAP_USER }
-      });
-    } catch (e) {
-      console.log('[LAN Media] settings error', e);
-    }
-  }
-
   function addButton(attempt) {
     attempt = attempt || 0;
     if (!Lampa.Menu || typeof Lampa.Menu.addButton !== 'function') {
       if (attempt < 40) setTimeout(function () { addButton(attempt + 1); }, 400);
       return;
     }
-    if (window.__lan_media_qnap_mvp_button) return;
+    if (window.__lan_media_home_media_button) return;
     try {
-      Lampa.Menu.addButton('🗄️', 'LAN MEDIA', mainMenu);
-      window.__lan_media_qnap_mvp_button = true;
+      Lampa.Menu.addButton('🗄️', 'HOME Media', mainMenu);
+      window.__lan_media_home_media_button = true;
       console.log('[LAN Media] ' + VERSION + ' loaded');
     } catch (e) {
       if (attempt < 40) setTimeout(function () { addButton(attempt + 1); }, 400);
@@ -357,7 +357,6 @@
   }
 
   function init() {
-    addSettings();
     addButton(0);
   }
 
