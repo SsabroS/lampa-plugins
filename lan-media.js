@@ -1,11 +1,11 @@
 (function () {
 'use strict';
 
-if (!window.Lampa || window.__lan_media_qnap_0110_loaded) return;
-window.__lan_media_qnap_0110_loaded = true;
+if (!window.Lampa || window.__lan_media_qnap_0111_loaded) return;
+window.__lan_media_qnap_0111_loaded = true;
 window.lan_media_initialized = true;
 
-var VERSION = '0.11.0-webdav';
+var VERSION = '0.11.1-webdav-debug';
 var NAS = {
   qnap: { name: 'QNAP WebDAV — локальный', host: 'http://192.168.1.62:8080' },
   qnapExternal: { name: 'QNAP WebDAV — внешний', host: 'http://ssabros.crazedns.ru:8080' }
@@ -13,21 +13,29 @@ var NAS = {
 var credentials = {};
 var activeNas = null;
 var network = (window.Lampa && Lampa.Reguest) ? new Lampa.Reguest() : null;
+var isTizen = /tizen|Tizen/i.test(navigator.userAgent || '');
 
+function log(msg, extra) {
+  console.log('[LAN Media ' + VERSION + '] ' + msg, extra || '');
+}
 function note(message) {
-  Lampa.Noty.show(String(message), { time: 20000 });
+  var text = String(message);
+  log('Noty: ' + text);
+  Lampa.Noty.show(text, { time: 25000 });
 }
 function errorToString(err, code) {
-  if (!err) return 'unknown error';
-  if (typeof err === 'string') return err;
-  if (err.message && typeof err.message === 'string') return err.message;
+  if (!err && err !== 0) return 'no error object';
+  if (typeof err === 'string') return err || 'empty string';
+  if (err && err.message && typeof err.message === 'string') return err.message;
   var parts = [];
-  if (err.status !== undefined) parts.push('status ' + err.status);
-  if (err.statusText) parts.push(err.statusText);
-  if (err.responseText) parts.push(String(err.responseText).slice(0, 200));
+  if (err && err.status !== undefined) parts.push('status ' + err.status);
+  if (err && err.statusText) parts.push(String(err.statusText));
+  if (err && err.responseText) parts.push(String(err.responseText).slice(0, 180));
   if (code) parts.push('code ' + code);
   try {
-    return parts.length ? parts.join(' | ') : JSON.stringify(err).slice(0, 250);
+    if (parts.length) return parts.join(' | ');
+    var s = JSON.stringify(err);
+    return s && s !== '{}' && s !== '[]' ? s.slice(0, 200) : 'empty error (' + typeof err + ')';
   } catch (e) {
     return String(err);
   }
@@ -38,12 +46,14 @@ function request(options, callback) {
   var method = options.method || 'GET';
   var headers = options.headers || {};
   var body = options.body || null;
+  log('request ' + method + ' ' + url + ' (tizen=' + isTizen + ')');
 
   function doAjax() {
     if (!window.$ || !$.ajax) {
       callback(new Error('jQuery недоступен'));
       return;
     }
+    log('using $.ajax');
     $.ajax({
       url: url,
       method: method,
@@ -54,22 +64,28 @@ function request(options, callback) {
       dataType: 'text',
       processData: false,
       contentType: options.contentType || false,
-      success: function (data) { callback(null, data); },
+      success: function (data) {
+        log('ajax success, length=' + (data ? String(data).length : 0));
+        callback(null, data);
+      },
       error: function (xhr, status, error) {
         var detail = errorToString(xhr, status) || error || status || 'Ошибка запроса';
-        if (xhr && xhr.status === 0) detail = 'Сеть недоступна (status 0). Проверь адрес в браузере.';
+        if (xhr && xhr.status === 0) detail = 'Сеть недоступна (status 0). На Tizen проверь адрес в браузере ТВ.';
+        log('ajax error: ' + detail);
         callback(new Error(detail));
       }
     });
   }
 
-  // Try native first, fall back to ajax on any failure (especially status 0)
-  if (network && typeof network.native === 'function' && method === 'GET' && !body) {
+  // On Tizen always use ajax. On others try native then fallback.
+  if (!isTizen && network && typeof network.native === 'function' && method === 'GET' && !body) {
+    log('trying native');
     try { network.timeout(timeout); } catch (e) {}
     network.native(url, function (raw) {
+      log('native success');
       callback(null, raw);
     }, function (err, code) {
-      console.warn('[LAN Media] native failed, fallback to ajax:', errorToString(err, code));
+      log('native failed: ' + errorToString(err, code) + ', fallback to ajax');
       doAjax();
     }, null, { dataType: 'text' });
     return;
@@ -83,11 +99,12 @@ function askCredentials() {
   var password = prompt('Пароль QNAP:', '');
   if (password === null) return false;
   credentials.qnap = { user: user, password: password };
+  log('credentials set for ' + user);
   return true;
 }
 function showError(stage, error) {
   var message = '[' + stage + '] ' + errorToString(error);
-  console.error('[LAN Media ' + VERSION + '] ' + message, error);
+  log('ERROR ' + message);
   note(message);
 }
 function getAuthHeader() {
@@ -104,6 +121,7 @@ function webdavList(nas, path, callback) {
   var auth = getAuthHeader();
   var headers = { Depth: '1' };
   if (auth) headers.Authorization = auth;
+  log('webdavList ' + url);
 
   request({
     url: url,
@@ -113,7 +131,8 @@ function webdavList(nas, path, callback) {
     contentType: 'application/xml'
   }, function (error, raw) {
     if (error) { callback(error); return; }
-    var xml = String(raw);
+    var xml = String(raw || '');
+    log('webdav response length=' + xml.length + ' start=' + xml.slice(0, 120));
     var entries = [];
     var responses = xml.split(/<D:response|<d:response/i).slice(1);
     responses.forEach(function (block) {
@@ -125,8 +144,9 @@ function webdavList(nas, path, callback) {
       if (href === path || href === path + '/' || name === '.' || name === '..') return;
       entries.push({ name: name, path: href, dir: isDir });
     });
-    if (!entries.length && /<html|unauthorized|401|403/i.test(xml)) {
-      callback(new Error('WebDAV отказал (авторизация или путь). Ответ: ' + xml.slice(0, 200)));
+    log('parsed entries: ' + entries.length);
+    if (!entries.length) {
+      callback(new Error('Нет элементов. Ответ: ' + xml.slice(0, 250)));
       return;
     }
     callback(null, entries);
@@ -144,7 +164,7 @@ function showEntries(title, entries, backAction) {
       }
     });
   });
-  if (!entries.length) items.push({ title: 'Список пуст или нет доступа' });
+  if (!entries.length) items.push({ title: 'Список пуст' });
   Lampa.Select.show({
     title: title,
     items: items,
@@ -161,14 +181,15 @@ function openFolder(entry) {
 }
 function connectNas(nas) {
   activeNas = nas;
-  note('Подключение к WebDAV…');
+  note('Подключение к ' + nas.host + '…');
   webdavList(nas, '/', function (error, entries) {
     if (error) { showError('WebDAV', error); return; }
-    note('Список получен');
+    note('Список получен: ' + entries.length);
     showEntries(nas.name, entries, mainMenu);
   });
 }
 function mainMenu() {
+  log('mainMenu opened');
   Lampa.Select.show({
     title: 'LAN Media ' + VERSION,
     items: [
@@ -180,7 +201,7 @@ function mainMenu() {
       }},
       { title: 'Проверить оба адреса', action: testHosts },
       { title: 'Информация', action: function () {
-        note('Версия ' + VERSION + '. WebDAV (PROPFIND + Basic). Native с фолбэком на $.ajax. Пароль только в памяти.');
+        note('Версия ' + VERSION + '. Tizen=' + isTizen + '. WebDAV. Пароль только в памяти.');
       }}
     ],
     onSelect: function (item) { if (item && item.action) item.action(); },
@@ -203,7 +224,10 @@ function addButton(attempt) {
   attempt = attempt || 0;
   if (!Lampa.Menu || typeof Lampa.Menu.addButton !== 'function') {
     if (attempt < 40) setTimeout(function () { addButton(attempt + 1); }, 400);
-    else console.error('[LAN Media ' + VERSION + '] Menu unavailable');
+    else {
+      log('Menu unavailable after retries');
+      console.error('[LAN Media ' + VERSION + '] Menu unavailable');
+    }
     return;
   }
   if (window.__lan_media_qnap_button_added) return;
@@ -211,9 +235,9 @@ function addButton(attempt) {
     Lampa.Menu.addButton('🗄️', 'LAN MEDIA', mainMenu);
     window.__lan_media_qnap_button_added = true;
     window.lan_media_menu_added = true;
-    console.log('[LAN Media] ' + VERSION + ' button added');
+    log('button added, tizen=' + isTizen);
   } catch (e) {
-    console.error('[LAN Media] button error:', e);
+    log('button error: ' + errorToString(e));
     if (attempt < 40) setTimeout(function () { addButton(attempt + 1); }, 400);
   }
 }
