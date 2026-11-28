@@ -1,11 +1,11 @@
 (function () {
 'use strict';
 
-if (!window.Lampa || window.__lan_media_qnap_0111_loaded) return;
-window.__lan_media_qnap_0111_loaded = true;
+if (!window.Lampa || window.__lan_media_qnap_0112_loaded) return;
+window.__lan_media_qnap_0112_loaded = true;
 window.lan_media_initialized = true;
 
-var VERSION = '0.11.1-webdav-debug';
+var VERSION = '0.11.2-webdav-input';
 var NAS = {
   qnap: { name: 'QNAP WebDAV — локальный', host: 'http://192.168.1.62:8080' },
   qnapExternal: { name: 'QNAP WebDAV — внешний', host: 'http://ssabros.crazedns.ru:8080' }
@@ -21,7 +21,7 @@ function log(msg, extra) {
 function note(message) {
   var text = String(message);
   log('Noty: ' + text);
-  Lampa.Noty.show(text, { time: 25000 });
+  Lampa.Noty.show(text, { time: 20000 });
 }
 function errorToString(err, code) {
   if (!err && err !== 0) return 'no error object';
@@ -70,14 +70,13 @@ function request(options, callback) {
       },
       error: function (xhr, status, error) {
         var detail = errorToString(xhr, status) || error || status || 'Ошибка запроса';
-        if (xhr && xhr.status === 0) detail = 'Сеть недоступна (status 0). На Tizen проверь адрес в браузере ТВ.';
+        if (xhr && xhr.status === 0) detail = 'Сеть недоступна (status 0).';
         log('ajax error: ' + detail);
         callback(new Error(detail));
       }
     });
   }
 
-  // On Tizen always use ajax. On others try native then fallback.
   if (!isTizen && network && typeof network.native === 'function' && method === 'GET' && !body) {
     log('trying native');
     try { network.timeout(timeout); } catch (e) {}
@@ -92,15 +91,39 @@ function request(options, callback) {
   }
   doAjax();
 }
-function askCredentials() {
+function askInput(title, defaultValue, callback) {
+  if (Lampa.Input && typeof Lampa.Input.edit === 'function') {
+    Lampa.Input.edit({
+      title: title,
+      value: defaultValue || '',
+      free: true,
+      nosave: true
+    }, function (value) {
+      callback(value);
+    });
+    return;
+  }
+  // fallback
+  var result = prompt(title, defaultValue || '');
+  callback(result);
+}
+function askCredentials(callback) {
   var previous = credentials.qnap || {};
-  var user = prompt('Логин QNAP:', previous.user || 'SsabroS');
-  if (user === null) return false;
-  var password = prompt('Пароль QNAP:', '');
-  if (password === null) return false;
-  credentials.qnap = { user: user, password: password };
-  log('credentials set for ' + user);
-  return true;
+  askInput('Логин QNAP', previous.user || 'SsabroS', function (user) {
+    if (user === null || user === undefined || user === false) {
+      callback(false);
+      return;
+    }
+    askInput('Пароль QNAP', '', function (password) {
+      if (password === null || password === undefined || password === false) {
+        callback(false);
+        return;
+      }
+      credentials.qnap = { user: String(user), password: String(password) };
+      log('credentials set for ' + user);
+      callback(true);
+    });
+  });
 }
 function showError(stage, error) {
   var message = '[' + stage + '] ' + errorToString(error);
@@ -188,20 +211,22 @@ function connectNas(nas) {
     showEntries(nas.name, entries, mainMenu);
   });
 }
+function startConnect(nas) {
+  askCredentials(function (ok) {
+    if (ok) connectNas(nas);
+    else note('Ввод отменён');
+  });
+}
 function mainMenu() {
   log('mainMenu opened');
   Lampa.Select.show({
     title: 'LAN Media ' + VERSION,
     items: [
-      { title: NAS.qnap.name + ' — ' + NAS.qnap.host, action: function () {
-        if (askCredentials()) connectNas(NAS.qnap);
-      }},
-      { title: NAS.qnapExternal.name + ' — ' + NAS.qnapExternal.host, action: function () {
-        if (askCredentials()) connectNas(NAS.qnapExternal);
-      }},
+      { title: NAS.qnap.name + ' — ' + NAS.qnap.host, action: function () { startConnect(NAS.qnap); } },
+      { title: NAS.qnapExternal.name + ' — ' + NAS.qnapExternal.host, action: function () { startConnect(NAS.qnapExternal); } },
       { title: 'Проверить оба адреса', action: testHosts },
       { title: 'Информация', action: function () {
-        note('Версия ' + VERSION + '. Tizen=' + isTizen + '. WebDAV. Пароль только в памяти.');
+        note('Версия ' + VERSION + '. Tizen=' + isTizen + '. WebDAV. Ввод через Lampa.Input.');
       }}
     ],
     onSelect: function (item) { if (item && item.action) item.action(); },
