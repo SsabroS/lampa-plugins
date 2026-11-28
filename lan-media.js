@@ -5,7 +5,7 @@ if (!window.Lampa || window.__lan_media_qnap_0140_clean_loaded) return;
 window.__lan_media_qnap_0140_clean_loaded = true;
 window.lan_media_initialized = true;
 
-var VERSION = '0.14.0-clean';
+var VERSION = '0.14.1-clean';
 var NAS = {
   qnap: { name: 'QNAP WebDAV HTTP — локальный', host: 'http://192.168.1.62:5006' },
   qnapExternal: { name: 'QNAP WebDAV HTTP — внешний', host: 'http://ssabros.crazedns.ru:5006' }
