@@ -50,7 +50,7 @@ function request(options, callback) {
   var method = options.method || 'GET';
   var headers = options.headers || {};
   var body = options.body || null;
-  log('request ' + method + ' ' + url + ' (androidNative=' + isAndroidNative + ', tizen=' + isTizen + ')');
+  log('request ' + method + ' ' + url);
 
   function describeHttpError(message) {
     if (/\b401\b/.test(message)) return 'HTTP 401: WebDAV требует авторизацию или логин/пароль не подходят.';
@@ -254,7 +254,7 @@ function addButton(attempt) {
     Lampa.Menu.addButton('🗄️', 'LAN MEDIA', mainMenu);
     window.__lan_media_qnap_button_added_0140 = true;
     window.lan_media_menu_added = true;
-    log('button added, tizen=' + isTizen);
+    log('button added');
   } catch (e) {
     log('button error: ' + errorToString(e));
     if (attempt < 40) setTimeout(function () { addButton(attempt + 1); }, 400);
