@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.21.3-lan-priority';
+  var VERSION = '0.22.0-lan-media-settings';
   var QNAP_USER = 'SsabroS';
   // Один пункт в интерфейсе: сначала прямой LAN, внешний адрес — только резерв.
   var NAS = {
@@ -20,6 +20,31 @@
   var currentNas = null;
   var sessions = {};
   var qnapPassword = '';
+  var rememberPassword = false;
+  var PASSWORD_KEY = 'lan_media_qnap_password';
+  var REMEMBER_KEY = 'lan_media_remember_password';
+  var HIDDEN_FOLDERS_KEY = 'lan_media_hidden_folders';
+
+  function storageGet(key, fallback) {
+    try {
+      var value = Lampa.Storage.get(key, fallback);
+      return typeof value === 'undefined' || value === null ? fallback : value;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function storageSet(key, value) {
+    try { Lampa.Storage.set(key, value); } catch (e) {}
+  }
+
+  function hiddenFolders() {
+    var value = storageGet(HIDDEN_FOLDERS_KEY, []);
+    return Array.isArray(value) ? value : [];
+  }
+
+  rememberPassword = storageGet(REMEMBER_KEY, false) === true;
+  if (rememberPassword) qnapPassword = String(storageGet(PASSWORD_KEY, '') || '');
 
   function note(message) {
     Lampa.Noty.show(String(message), { time: 10000 });
@@ -129,11 +154,13 @@
       var sid = xmlValue(raw, 'authSid');
       if (passed === '1' && sid) {
         sessions[nas.host] = sid;
+        if (rememberPassword && qnapPassword) storageSet(PASSWORD_KEY, qnapPassword);
         callback(null, sid);
       } else {
         var twoStep = xmlValue(raw, 'need_2sv');
         var errorCode = xmlValue(raw, 'errorValue') || xmlValue(raw, 'error');
         qnapPassword = '';
+        if (rememberPassword) storageSet(PASSWORD_KEY, '');
 
         if (twoStep === '1') {
           callback(new Error('QNAP требует код двухэтапной проверки (2FA). Ввод кода пока не подключён.'));
@@ -231,6 +258,58 @@
     return pos > 0 ? clean.slice(0, pos) : null;
   }
 
+  function hideFolder(path, title, onDone) {
+    Lampa.Select.show({
+      title: 'Скрыть папку «' + title + '»?',
+      items: [
+        { title: 'Скрыть папку', confirmHide: true },
+        { title: 'Отмена' }
+      ],
+      onSelect: function (item) {
+        if (item && item.confirmHide) {
+          var list = hiddenFolders();
+          if (list.indexOf(path) === -1) list.push(path);
+          storageSet(HIDDEN_FOLDERS_KEY, list);
+          note('Папка скрыта: ' + title);
+          if (onDone) onDone();
+        }
+        Lampa.Controller.toggle('content');
+      },
+      onBack: function () { Lampa.Controller.toggle('content'); }
+    });
+  }
+
+  function restoreHiddenFolders() {
+    var list = hiddenFolders();
+    if (!list.length) {
+      note('Скрытых папок нет');
+      return;
+    }
+
+    var items = [{ title: 'Показать все скрытые папки', restoreAll: true }];
+    list.forEach(function (path) {
+      items.push({ title: baseName(path) + '  ·  ' + path, restorePath: path });
+    });
+
+    Lampa.Select.show({
+      title: 'Скрытые папки',
+      items: items,
+      onSelect: function (item) {
+        if (item.restoreAll) {
+          storageSet(HIDDEN_FOLDERS_KEY, []);
+          note('Все скрытые папки восстановлены');
+        } else if (item.restorePath) {
+          storageSet(HIDDEN_FOLDERS_KEY, hiddenFolders().filter(function (path) {
+            return path !== item.restorePath;
+          }));
+          note('Папка восстановлена: ' + baseName(item.restorePath));
+        }
+        Lampa.Controller.toggle('content');
+      },
+      onBack: function () { Lampa.Controller.toggle('content'); }
+    });
+  }
+
   function baseName(path) {
     var clean = String(path || '').replace(/\/$/, '');
     return clean.slice(clean.lastIndexOf('/') + 1) || 'Public';
@@ -246,21 +325,36 @@
       });
   }
 
+  function timelineFor(item) {
+    try {
+      if (Lampa.Timeline && typeof Lampa.Timeline.view === 'function' &&
+          Lampa.Utils && typeof Lampa.Utils.hash === 'function') {
+        var stableKey = 'lan-media|' + item.parentPath.replace(/\/$/, '') + '/' + item.name;
+        return Lampa.Timeline.view(Lampa.Utils.hash(stableKey));
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function makePlayerItem(item, sid) {
+    var result = {
+      title: item.name.replace(/\.[^.]+$/, ''),
+      url: streamUrl(currentNas, item.parentPath, item.name, sid)
+    };
+    var timeline = timelineFor(item);
+    if (timeline) result.timeline = timeline;
+    return result;
+  }
+
   function playFile(entry, playlist) {
     login(currentNas, function (error, sid) {
       if (error) {
         note('Не удалось открыть видео: ' + error.message);
         return;
       }
-      var video = {
-        title: entry.name.replace(/\.[^.]+$/, ''),
-        url: streamUrl(currentNas, entry.parentPath, entry.name, sid)
-      };
+      var video = makePlayerItem(entry, sid);
       var queue = (playlist || []).map(function (item) {
-        return {
-          title: item.name.replace(/\.[^.]+$/, ''),
-          url: streamUrl(currentNas, item.parentPath, item.name, sid)
-        };
+        return makePlayerItem(item, sid);
       });
       Lampa.Player.play(video);
       if (queue.length) Lampa.Player.playlist(queue);
@@ -383,6 +477,7 @@
       release_date: best.release_date || best.first_air_date || '',
       poster_path: best.poster_path || '',
       vote_average: Number(best.vote_average) || 0,
+      kp_rating: Number(best.kp_rating || best.kinopoisk_rating) || 0,
       media_type: candidates[0].type,
       savedAt: Date.now()
     };
@@ -476,11 +571,13 @@
       age.text(year);
     }
 
-    var vote = meta ? Number(meta.vote_average) || 0 : 0;
+    // Показываем именно рейтинг КП, если источник его вернул.
+    // TMDB vote_average не подменяет рейтинг Кинопоиска.
+    var vote = meta ? Number(meta.kp_rating || meta.kinopoisk_rating) || 0 : 0;
     var view = card.find('.card__view');
     card.find('.lan-media-vote').remove();
     if (vote > 0) {
-      var rating = $('<div class="card__vote lan-media-vote"></div>').text(vote.toFixed(1));
+      var rating = $('<div class="card__vote lan-media-vote"></div>').text('КП ' + vote.toFixed(1));
       view.append(rating);
     }
 
@@ -501,6 +598,9 @@
       '.lan-media-head small{display:block;margin-top:.35em;font-size:.72em;font-weight:300;opacity:.62}',
       '.lan-media-grid .card{border-radius:.65em;overflow:hidden}',
       '.lan-media-grid .card__view{border-radius:.65em;overflow:hidden;background:#151e2c}',
+      '.lan-media-grid .lan-media-file.card--collection .card__view{padding-bottom:132%!important}',
+      '.lan-media-grid .lan-media-folder{width:18%!important}',
+      '.lan-media-grid .lan-media-folder .card__view{padding-bottom:92%!important}',
       '.lan-media-grid .card__img{object-fit:cover}',
       '.lan-media-grid .card__title{font-size:1em;line-height:1.25;max-height:2.5em;overflow:hidden}',
       '.lan-media-grid .card__age{font-size:.85em;opacity:.7}',
@@ -565,7 +665,10 @@
       scroll.reset();
       last = false;
 
-      var folders = entries.filter(function (entry) { return entry.dir; });
+      var hidden = hiddenFolders();
+      var folders = entries.filter(function (entry) {
+        return entry.dir && hidden.indexOf(entry.path) === -1;
+      });
       var files = entries.filter(function (entry) { return !entry.dir; });
       videoPlaylist = files.map(function (entry) {
         return { name: entry.name, parentPath: path };
@@ -578,9 +681,12 @@
       }
 
       folders.forEach(function (entry) {
-        makeCard(entry.name, folderSvg(), 'folder', function () {
+        var folderCard = makeCard(entry.name, folderSvg(), 'folder', function () {
           stack.push({ path: entry.path, title: entry.name });
           self.load();
+        });
+        folderCard.on('hover:long', function () {
+          hideFolder(entry.path, entry.name, function () { self.load(); });
         });
       });
 
@@ -782,13 +888,51 @@
     });
   }
 
+  function additionalSettings() {
+    function show() {
+      Lampa.Select.show({
+        title: 'Дополнительные параметры',
+        items: [
+          {
+            title: 'Сохранять пароль: ' + (rememberPassword ? 'ВКЛ' : 'ВЫКЛ'),
+            selected: rememberPassword,
+            action: 'remember'
+          },
+          { title: 'Управление скрытыми папками', action: 'hidden' }
+        ],
+        onSelect: function (item) {
+          if (item.action === 'remember') {
+            rememberPassword = !rememberPassword;
+            storageSet(REMEMBER_KEY, rememberPassword);
+            if (rememberPassword) {
+              if (qnapPassword) storageSet(PASSWORD_KEY, qnapPassword);
+            } else {
+              storageSet(PASSWORD_KEY, '');
+            }
+            show();
+          } else if (item.action === 'hidden') {
+            restoreHiddenFolders();
+          }
+        },
+        onBack: function () { Lampa.Controller.toggle('menu'); }
+      });
+    }
+    show();
+  }
+
   function mainMenu() {
     Lampa.Select.show({
       title: 'QNAP TS-462',
-      items: [{
-        title: 'Открыть медиатеку',
-        action: function () { connect(NAS); }
-      }],
+      items: [
+        {
+          title: 'Открыть медиатеку',
+          action: function () { connect(NAS); }
+        },
+        {
+          title: 'Дополнительные параметры',
+          action: additionalSettings
+        }
+      ],
       onSelect: function (item) { if (item && item.action) item.action(); },
       onBack: function () { Lampa.Controller.toggle('menu'); }
     });
