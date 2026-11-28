@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.20.2-auth-fix';
+  var VERSION = '0.21.0-posters';
   var QNAP_USER = 'SsabroS';
   var NAS = [
     { title: 'QNAP — локальная сеть', host: 'http://192.168.1.62:8080' },
@@ -263,49 +263,436 @@
     });
   }
 
-  function showFolder(nas, path, title, backPath) {
-    note('Читаю: ' + path);
-    listFolder(nas, path, function (error, entries) {
-      if (error) {
-        note('LAN Media: ' + error.message);
-        return;
-      }
+  var posterCache = {};
+  var posterRequests = {};
+  var posterCacheLoaded = false;
 
-      var videos = entries.filter(function (entry) { return !entry.dir; }).map(function (entry) {
+  function loadPosterCache() {
+    if (posterCacheLoaded) return;
+    posterCacheLoaded = true;
+    try {
+      posterCache = Lampa.Storage.get('lan_media_poster_cache', {}) || {};
+      if (typeof posterCache !== 'object' || Array.isArray(posterCache)) posterCache = {};
+    } catch (e) {
+      posterCache = {};
+    }
+  }
+
+  function savePosterCache() {
+    try {
+      var keys = Object.keys(posterCache);
+      if (keys.length > 300) {
+        keys.sort(function (a, b) {
+          return (posterCache[a].savedAt || 0) - (posterCache[b].savedAt || 0);
+        });
+        keys.slice(0, keys.length - 300).forEach(function (key) {
+          delete posterCache[key];
+        });
+      }
+      Lampa.Storage.set('lan_media_poster_cache', posterCache);
+    } catch (e) {
+      console.warn('[LAN Media] poster cache save failed');
+    }
+  }
+
+  function cleanMediaName(filename, path) {
+    var raw = String(filename || '').replace(/\.[^.]+$/, '');
+    var normalized = raw.replace(/[._]+/g, ' ').replace(/\s+/g, ' ').trim();
+    var tvMatch = normalized.match(/^(.*?)(?:\s|[-_.])(?:S\d{1,2}\s*E\d{1,3}|\d{1,2}x\d{1,3})\b/i);
+    var isTv = !!tvMatch || /(?:season|series|сезон|серия)/i.test(String(path || ''));
+
+    if (tvMatch && tvMatch[1]) normalized = tvMatch[1];
+
+    var yearMatch = normalized.match(/\b((?:19|20)\d{2})\b/);
+    var year = yearMatch ? yearMatch[1] : '';
+    if (yearMatch && !isTv) normalized = normalized.slice(0, yearMatch.index);
+
+    normalized = normalized
+      .replace(/\[[^\]]*\]/g, ' ')
+      .replace(/\((?!19|20)\d{2,4}\)/g, ' ')
+      .replace(/\b(?:2160p|1080p|1080i|720p|576p|480p|4k|8k|uhd|hdr10?\+?|hdr|dv|dolby[ .-]?vision|bluray|blu[ .-]?ray|bdrip|brrip|web[ .-]?dl|web[ .-]?rip|hdtv|pdtv|remux|dvdrip|x26[45]|h26[45]|hevc|avc|aac|ac3|dts(?:-hd)?|truehd|atmos|proper|repack|extended|limited|internal)\b/gi, ' ')
+      .replace(/\s+-\s+[A-Za-z0-9]{2,12}$/g, ' ')
+      .replace(/[()[\]{}]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/^[\s._-]+|[\s._-]+$/g, '')
+      .trim();
+
+    return {
+      query: normalized || raw,
+      year: year,
+      type: isTv ? 'tv' : 'movie'
+    };
+  }
+
+  function normalizeTitle(value) {
+    return String(value || '')
+      .toLowerCase()
+      .replace(/ё/g, 'е')
+      .replace(/[^\wа-яА-Я]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function chooseTmdbResult(result, parsed) {
+    var candidates = [];
+    var wanted = normalizeTitle(parsed.query);
+
+    function addRows(group, type) {
+      var rows = group && Array.isArray(group.results) ? group.results : [];
+      rows.forEach(function (item) {
+        var title = item.title || item.name || '';
+        var original = item.original_title || item.original_name || '';
+        var normalized = normalizeTitle(title);
+        var originalNormalized = normalizeTitle(original);
+        var score = 0;
+
+        if (normalized === wanted || originalNormalized === wanted) score += 20;
+        else if ((normalized && (normalized.indexOf(wanted) >= 0 || wanted.indexOf(normalized) >= 0)) ||
+                 (originalNormalized && (originalNormalized.indexOf(wanted) >= 0 || wanted.indexOf(originalNormalized) >= 0))) score += 10;
+
+        if (parsed.year) {
+          var actualYear = String(item.release_date || item.first_air_date || '').slice(0, 4);
+          if (actualYear === parsed.year) score += 12;
+          else if (actualYear && Math.abs(Number(actualYear) - Number(parsed.year)) <= 1) score += 5;
+        }
+
+        if (parsed.type === type) score += 5;
+        if (item.poster_path) score += 2;
+
+        candidates.push({ item: item, score: score, type: type });
+      });
+    }
+
+    addRows(result && result.movie, 'movie');
+    addRows(result && result.tv, 'tv');
+
+    if (!candidates.length) return null;
+
+    candidates.sort(function (a, b) { return b.score - a.score; });
+    if (candidates[0].score < 7) return null;
+
+    var best = candidates[0].item;
+    return {
+      id: best.id,
+      title: best.title || best.name || parsed.query,
+      original_title: best.original_title || best.original_name || '',
+      release_date: best.release_date || best.first_air_date || '',
+      poster_path: best.poster_path || '',
+      vote_average: Number(best.vote_average) || 0,
+      media_type: candidates[0].type,
+      savedAt: Date.now()
+    };
+  }
+
+  function findPoster(entry, callback) {
+    loadPosterCache();
+
+    var parsed = cleanMediaName(entry.name, entry.parentPath);
+    var key = parsed.type + '|' + normalizeTitle(parsed.query) + '|' + parsed.year;
+    var cached = posterCache[key];
+
+    if (cached && cached.savedAt && cached.savedAt > Date.now() - 1000 * 60 * 60 * 24 * 30) {
+      callback(cached.notFound ? null : cached);
+      return;
+    }
+
+    if (posterRequests[key]) {
+      posterRequests[key].push(callback);
+      return;
+    }
+
+    posterRequests[key] = [callback];
+
+    function finish(meta) {
+      var calls = posterRequests[key] || [];
+      delete posterRequests[key];
+
+      posterCache[key] = meta ? meta : { notFound: true, savedAt: Date.now() };
+      savePosterCache();
+
+      calls.forEach(function (call) {
+        try { call(meta); } catch (e) {}
+      });
+    }
+
+    if (!parsed.query || !Lampa.Api || typeof Lampa.Api.search !== 'function') {
+      finish(null);
+      return;
+    }
+
+    try {
+      Lampa.Api.search({ query: parsed.query }, function (result) {
+        finish(chooseTmdbResult(result, parsed));
+      });
+    } catch (e) {
+      finish(null);
+    }
+  }
+
+  function posterUrl(meta) {
+    if (!meta || !meta.poster_path || !Lampa.Api || typeof Lampa.Api.img !== 'function') return '';
+    try { return Lampa.Api.img(meta.poster_path); } catch (e) { return ''; }
+  }
+
+  function mediaFallbackSvg() {
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 450"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#27364c"/><stop offset="1" stop-color="#101722"/></linearGradient></defs><rect width="300" height="450" fill="url(#g)"/><path d="M100 170h100v82H100zM110 182h80v12h-80zm0 22h80v12h-80z" fill="none" stroke="#91a5c4" stroke-width="7"/><path d="m138 211 34 0-17 28z" fill="#91a5c4"/><text x="150" y="310" fill="#91a5c4" font-size="17" text-anchor="middle" font-family="Arial">LAN MEDIA</text></svg>';
+    return 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg);
+  }
+
+  function folderSvg() {
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 450"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#263b59"/><stop offset="1" stop-color="#111a28"/></linearGradient><linearGradient id="f" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#8db9ff"/><stop offset="1" stop-color="#3977d9"/></linearGradient></defs><rect width="300" height="450" rx="12" fill="url(#g)"/><path d="M55 166a18 18 0 0 1 18-18h58l22 24h74a18 18 0 0 1 18 18v91a18 18 0 0 1-18 18H73a18 18 0 0 1-18-18z" fill="url(#f)"/><path d="M55 190h190v91a18 18 0 0 1-18 18H73a18 18 0 0 1-18-18z" fill="#6fa4f2"/></svg>';
+    return 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg);
+  }
+
+  function applyPoster(card, meta, fallbackTitle) {
+    var title = meta && meta.title ? meta.title : fallbackTitle;
+    card.find('.card__title').text(title);
+
+    var year = meta && meta.release_date ? String(meta.release_date).slice(0, 4) : '';
+    var age = card.find('.card__age');
+    if (year) {
+      if (!age.length) {
+        age = $('<div class="card__age"></div>');
+        card.append(age);
+      }
+      age.text(year);
+    }
+
+    var vote = meta ? Number(meta.vote_average) || 0 : 0;
+    var view = card.find('.card__view');
+    card.find('.lan-media-vote').remove();
+    if (vote > 0) {
+      var rating = $('<div class="card__vote lan-media-vote"></div>').text(vote.toFixed(1));
+      view.append(rating);
+    }
+
+    var url = posterUrl(meta);
+    if (url) {
+      var image = card.find('.card__img');
+      image.off('load.lanmedia error.lanmedia');
+      image.on('load.lanmedia', function () { card.addClass('card--loaded'); });
+      image.on('error.lanmedia', function () { image.attr('src', mediaFallbackSvg()); });
+      image.attr('src', url);
+    }
+  }
+
+  function addBrowserStyles() {
+    if (document.getElementById('lan-media-poster-styles')) return;
+    var css = [
+      '.lan-media-head{padding:1.1em 1.5em .8em;font-size:1.15em;font-weight:500;opacity:.92;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.lan-media-head small{display:block;margin-top:.35em;font-size:.72em;font-weight:300;opacity:.62}',
+      '.lan-media-grid .card{border-radius:.65em;overflow:hidden}',
+      '.lan-media-grid .card__view{border-radius:.65em;overflow:hidden;background:#151e2c}',
+      '.lan-media-grid .card__img{object-fit:cover}',
+      '.lan-media-grid .card__title{font-size:1em;line-height:1.25;max-height:2.5em;overflow:hidden}',
+      '.lan-media-grid .card__age{font-size:.85em;opacity:.7}',
+      '.lan-media-grid .card__vote{font-size:.85em}',
+      '.lan-media-grid .lan-media-folder .card__img{object-fit:contain;padding:12%;box-sizing:border-box;background:linear-gradient(145deg,#263c59,#111a28)}',
+      '.lan-media-grid .lan-media-folder .card__title{font-weight:600}',
+      '.lan-media-empty{padding:3em 1.5em;text-align:center;opacity:.7;font-size:1.1em}',
+      '.lan-media-grid .card.focus .card__view{box-shadow:0 0 0 .14em rgba(80,155,255,.9),0 0 1.2em rgba(55,130,255,.45)}'
+    ].join('');
+    var style = document.createElement('style');
+    style.id = 'lan-media-poster-styles';
+    style.type = 'text/css';
+    style.appendChild(document.createTextNode(css));
+    document.head.appendChild(style);
+  }
+
+  function LanMediaBrowser(object) {
+    var self = this;
+    var nas = object.nas || currentNas;
+    var stack = [{ path: object.path || SHARE_PATH, title: object.folderTitle || 'Public' }];
+    var html = $('<div class="lan-media-screen"></div>');
+    var head = $('<div class="lan-media-head"></div>');
+    var scroll = new Lampa.Scroll({ mask: true, over: true });
+    var body = $('<div class="category-full lan-media-grid"></div>');
+    var last = false;
+    var videoPlaylist = [];
+
+    currentNas = nas;
+
+    function updateHead() {
+      var names = stack.map(function (part) { return part.title; });
+      head.empty();
+      head.append($('<div></div>').text(nas.title + '  ›  ' + names.join('  ›  ')));
+      head.append($('<small></small>').text('LAN Media  ·  ' + stack[stack.length - 1].path));
+    }
+
+    function makeCard(title, image, kind, action) {
+      var card = Lampa.Template.get('card', { title: title });
+      card.addClass('card--collection lan-media-card');
+      if (kind === 'folder') card.addClass('lan-media-folder');
+      else if (kind === 'file') card.addClass('lan-media-file');
+
+      card.find('.card__title').text(title);
+      card.find('.card__img').attr('src', image || mediaFallbackSvg());
+      card.find('.card__age').remove();
+
+      card.on('hover:focus', function () {
+        last = card[0];
+        scroll.update(card, true);
+      });
+
+      card.on('hover:enter', function () {
+        if (action) action();
+      });
+
+      body.append(card);
+      return card;
+    }
+
+    function draw(entries, path) {
+      body.empty();
+      scroll.reset();
+      last = false;
+
+      var folders = entries.filter(function (entry) { return entry.dir; });
+      var files = entries.filter(function (entry) { return !entry.dir; });
+      videoPlaylist = files.map(function (entry) {
         return { name: entry.name, parentPath: path };
       });
-      var items = [];
 
-      if (backPath) {
-        items.push({
-          title: '← Назад',
-          action: function () {
-            showFolder(nas, backPath, baseName(backPath), parentPath(backPath));
-          }
-        });
+      if (stack.length > 1) {
+        makeCard('Вверх', folderSvg(), 'folder', function () {
+          self.back();
+        }).addClass('lan-media-up');
       }
 
-      entries.forEach(function (entry) {
-        items.push({
-          title: entry.dir ? '📁 ' + entry.name : '▶ ' + entry.name + (entry.size ? '  ·  ' + humanSize(entry.size) : ''),
-          action: function () {
-            if (entry.dir) showFolder(nas, entry.path, entry.name, path);
-            else playFile({ name: entry.name, parentPath: path }, videos);
-          }
+      folders.forEach(function (entry) {
+        makeCard(entry.name, folderSvg(), 'folder', function () {
+          stack.push({ path: entry.path, title: entry.name });
+          self.load();
         });
       });
 
-      if (!entries.length) items.push({ title: 'В этой папке пока нет видео или подпапок' });
-
-      Lampa.Select.show({
-        title: 'LAN Media · ' + title,
-        items: items,
-        onSelect: function (item) { if (item && item.action) item.action(); },
-        onBack: function () {
-          if (backPath) showFolder(nas, backPath, baseName(backPath), parentPath(backPath));
-          else mainMenu();
-        }
+      var fileCards = [];
+      files.forEach(function (entry) {
+        var title = entry.name.replace(/\.[^.]+$/, '');
+        var card = makeCard(title, mediaFallbackSvg(), 'file', function () {
+          playFile({ name: entry.name, parentPath: path }, videoPlaylist);
+        });
+        fileCards.push({
+          card: card,
+          entry: { name: entry.name, parentPath: path }
+        });
       });
+
+      if (!folders.length && !files.length) {
+        body.append($('<div class="lan-media-empty"></div>').text('В этой папке пока нет видео или подпапок'));
+      }
+
+      if (self.activity) {
+        self.activity.loader(false);
+        self.activity.toggle();
+      }
+
+      var queue = fileCards.slice();
+      var active = 0;
+      function nextPoster() {
+        while (active < 3 && queue.length) {
+          var task = queue.shift();
+          active++;
+          findPoster(task.entry, function (meta) {
+            applyPoster(task.card, meta, task.entry.name.replace(/\.[^.]+$/, ''));
+            active--;
+            nextPoster();
+          });
+        }
+      }
+      nextPoster();
+    }
+
+    this.load = function () {
+      var current = stack[stack.length - 1];
+      updateHead();
+      body.empty();
+      scroll.reset();
+      last = false;
+
+      if (self.activity) self.activity.loader(true);
+      listFolder(nas, current.path, function (error, entries) {
+        if (error) {
+          if (self.activity) {
+            self.activity.loader(false);
+            self.activity.toggle();
+          }
+          note('LAN Media: ' + error.message);
+          body.append($('<div class="lan-media-empty"></div>').text('Не удалось прочитать папку: ' + error.message));
+          return;
+        }
+        draw(entries, current.path);
+      });
+    };
+
+    this.back = function () {
+      if (stack.length > 1) {
+        stack.pop();
+        self.load();
+      } else {
+        Lampa.Activity.backward();
+      }
+    };
+
+    this.create = function () {
+      Lampa.Background.immediately('');
+      html.append(head);
+      html.append(scroll.render());
+      scroll.append(body);
+      scroll.minus(head);
+      updateHead();
+      this.load();
+      return this.render();
+    };
+
+    this.start = function () {
+      Lampa.Controller.add('content', {
+        toggle: function () {
+          Lampa.Controller.collectionSet(scroll.render());
+          Lampa.Controller.collectionFocus(last || false, scroll.render());
+        },
+        left: function () {
+          if (Navigator.canmove('left')) Navigator.move('left');
+          else Lampa.Controller.toggle('menu');
+        },
+        right: function () {
+          if (Navigator.canmove('right')) Navigator.move('right');
+        },
+        up: function () {
+          if (Navigator.canmove('up')) Navigator.move('up');
+          else Lampa.Controller.toggle('head');
+        },
+        down: function () {
+          if (Navigator.canmove('down')) Navigator.move('down');
+        },
+        back: this.back.bind(this)
+      });
+      Lampa.Controller.toggle('content');
+    };
+
+    this.pause = function () {};
+    this.stop = function () {};
+    this.render = function () { return html; };
+    this.destroy = function () {
+      body.empty();
+      scroll.destroy();
+      html.remove();
+    };
+  }
+
+  function showFolder(nas, path, title, backPath) {
+    if (!window.__lan_media_browser_component_registered) {
+      Lampa.Component.add('lan_media_browser', LanMediaBrowser);
+      window.__lan_media_browser_component_registered = true;
+    }
+
+    Lampa.Activity.push({
+      url: '',
+      title: 'LAN Media',
+      component: 'lan_media_browser',
+      nas: nas,
+      path: path,
+      folderTitle: title
     });
   }
 
@@ -376,6 +763,11 @@
   }
 
   function init() {
+    addBrowserStyles();
+    if (Lampa.Component && typeof Lampa.Component.add === 'function' && !window.__lan_media_browser_component_registered) {
+      Lampa.Component.add('lan_media_browser', LanMediaBrowser);
+      window.__lan_media_browser_component_registered = true;
+    }
     addButton(0);
   }
 
