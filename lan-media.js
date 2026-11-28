@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.21.0-posters';
+  var VERSION = '0.21.1-posters';
   var QNAP_USER = 'SsabroS';
   var NAS = [
     { title: 'QNAP — локальная сеть', host: 'http://192.168.1.62:8080' },
@@ -421,9 +421,23 @@
     }
 
     try {
-      Lampa.Api.search({ query: parsed.query }, function (result) {
-        finish(chooseTmdbResult(result, parsed));
-      });
+      var tmdbSource = Lampa.Api.sources && Lampa.Api.sources.tmdb;
+      if (tmdbSource && typeof tmdbSource.get === 'function') {
+        var searchType = parsed.type === 'tv' ? 'tv' : 'movie';
+        tmdbSource.get('search/' + searchType, { query: parsed.query }, function (data) {
+          var grouped = {};
+          grouped[searchType] = data;
+          finish(chooseTmdbResult(grouped, parsed));
+        }, function () {
+          finish(null);
+        }, { life: 60 * 24 * 30 });
+      } else if (typeof Lampa.Api.search === 'function') {
+        Lampa.Api.search({ query: parsed.query }, function (result) {
+          finish(chooseTmdbResult(result, parsed));
+        });
+      } else {
+        finish(null);
+      }
     } catch (e) {
       finish(null);
     }
@@ -520,7 +534,7 @@
     }
 
     function makeCard(title, image, kind, action) {
-      var card = Lampa.Template.get('card', { title: title });
+      var card = Lampa.Template.get('card', { title: '', release_year: '' });
       card.addClass('card--collection lan-media-card');
       if (kind === 'folder') card.addClass('lan-media-folder');
       else if (kind === 'file') card.addClass('lan-media-file');
