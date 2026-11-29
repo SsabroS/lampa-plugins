@@ -385,17 +385,27 @@
             document.head.appendChild(style);
         }
 
-        // Стили применяются только к карточкам внутри разделов Дашеньки.
-        // Не затрагиваем главную Lampa, каталоги и другие плагины.
+        // Повторяем контейнерные селекторы рабочего styling.js,
+        // но ограничиваем их активностями, которые открывает Дашенька.
+        // Это не затрагивает главную, каталоги и карточки других плагинов.
+        var dashenka = '[class*="activity--sisi"]';
+        var saved = '.activity--dashenka_saved';
         style.textContent = [
-            '[class*="activity--sisi_"] .card,',
-            '[class*="activity--sisi_view_"] .card,',
-            '.activity--dashenka_saved .card {',
-            '  zoom: ' + zoom + ';',
-            '  transform: scale(' + scale + ');',
-            '  transform-origin: top left;',
+            dashenka + ' .layer--grid .card,',
+            dashenka + ' .items-cards .card,',
+            dashenka + ' .category-full .card,',
+            dashenka + ' .scroll--mask .card,',
+            dashenka + ' .card,',
+            saved + ' .layer--grid .card,',
+            saved + ' .items-cards .card,',
+            saved + ' .category-full .card,',
+            saved + ' .scroll--mask .card,',
+            saved + ' .card {',
+            '    zoom: ' + zoom + ';',
+            '    transform: scale(' + scale + ');',
+            '    transform-origin: top left;',
             '}'
-        ].join('\n');
+        ].join('\\n');
     }
 
     function registerTileScaleSetting() {
