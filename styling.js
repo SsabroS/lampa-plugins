@@ -340,23 +340,23 @@
 /* ===== card_scale.js: интеграция в единый плагин Стилизация ===== */
 (function(){
  'use strict';
- var KEY='ssabros_card_scale_columns',ENABLE='bylampa_style_card_scale_enabled',STYLE_ID='ssabros-card-scale-style';
+ var KEY='ssabros_card_scale_percent',ENABLE='bylampa_style_card_scale_enabled',STYLE_ID='ssabros-card-scale-style';
  if(!window.Lampa||!Lampa.Storage||window.ssabrosCardScaleIntegrated)return;
  window.ssabrosCardScaleIntegrated=true;
  window.ssabrosCardScaleStarted=true;
- function getColumns(){var value=parseInt(Lampa.Storage.field(KEY),10);return value>=2&&value<=8?value:4;}
+ function getPercent(){var value=parseInt(Lampa.Storage.field(KEY),10);return value===25||value===50||value===75||value===100?value:100;}
  function applyScale(){
   var style=document.getElementById(STYLE_ID);
   if(Lampa.Storage.field(ENABLE)===false){if(style&&style.parentNode)style.parentNode.removeChild(style);return;}
-  var width=(100/getColumns()).toFixed(4)+'%';
+  var percent=getPercent();
   if(!style){style=document.createElement('style');style.id=STYLE_ID;document.head.appendChild(style);}
-  style.textContent=['.layer--grid .card:not([class*="activity--sisi_"] .card):not(.activity--dashenka_saved .card),','.items-cards .card:not([class*="activity--sisi_"] .card):not(.activity--dashenka_saved .card),','.category-full .card:not([class*="activity--sisi_"] .card):not(.activity--dashenka_saved .card),','.scroll--mask .card:not([class*="activity--sisi_"] .card):not(.activity--dashenka_saved .card) {','    width: '+width+' !important;','    max-width: '+width+' !important;','    flex: 0 0 '+width+' !important;','}'].join('\n');
+  style.textContent=['.layer--grid .card:not([class*="activity--sisi_"] .card):not(.activity--dashenka_saved .card),','.items-cards .card:not([class*="activity--sisi_"] .card):not(.activity--dashenka_saved .card),','.category-full .card:not([class*="activity--sisi_"] .card):not(.activity--dashenka_saved .card),','.scroll--mask .card:not([class*="activity--sisi_"] .card):not(.activity--dashenka_saved .card) {','    transform: scale('+percent/100+');','    transform-origin: top left;','}'].join('\\n');
  }
  window.ssabrosApplyCardScale=applyScale;
  function registerScaleParam(){
   if(!Lampa.SettingsApi)return;
-  Lampa.SettingsApi.addParam({component:'bylampa_card_scale_settings',param:{name:KEY,type:'select',default:'4',values:[{title:'Очень крупные — 2 в ряд',value:'2'},{title:'Крупные — 3 в ряд',value:'3'},{title:'Стандартные — 4 в ряд',value:'4'},{title:'Меньше — 5 в ряд',value:'5'},{title:'Компактные — 6 в ряд',value:'6'},{title:'Мелкие — 7 в ряд',value:'7'},{title:'Очень мелкие — 8 в ряд',value:'8'}]},field:{name:'Масштаб постеров',description:'Выбери количество карточек в одном ряду. Изменение применяется сразу.'},onChange:function(value){var columns=parseInt(value,10);if(columns>=2&&columns<=8&&Lampa.Storage.set)Lampa.Storage.set(KEY,String(columns));applyScale();}});
+  Lampa.SettingsApi.addParam({component:'bylampa_card_scale_settings',param:{name:KEY,type:'select',default:'100',values:['25%','50%','75%','100%']},field:{name:'Масштаб постеров',description:'Размер карточек в процентах. Изменение применяется сразу.'},onChange:function(value){var percent=parseInt(value,10);if(percent===25||percent===50||percent===75||percent===100){if(Lampa.Storage.set)Lampa.Storage.set(KEY,String(percent));}applyScale();}});
  }
  registerScaleParam();
  if(window.appready)applyScale();else if(Lampa.Listener&&Lampa.Listener.follow)Lampa.Listener.follow('app',function(event){if(event.type==='ready')applyScale();});
-})();
+})();;
