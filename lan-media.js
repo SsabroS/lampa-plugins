@@ -486,7 +486,7 @@
       var height = Number(v.height) || 0;
       var quality = height >= 2100 ? '4K' : height >= 1400 ? '1440p' : height >= 1000 ? '1080p' : height >= 700 ? '720p' : (height ? height + 'p' : '');
       var hdr = '';
-      if (v.color_transfer === 'smpte2084') hdr = 'HDR10 / Dolby Vision';
+      if (v.color_transfer === 'smpte2084') hdr = 'HDR (PQ)';
       else if (v.color_transfer === 'arib-std-b67') hdr = 'HLG';
       var videoLine = ['Видео:', quality, resolution, codecLabel(v.codec_name), v.profile || '', formatFps(v.r_frame_rate), hdr, formatBitrate(v.bit_rate)].filter(Boolean).join(' · ');
       lines.push(videoLine);
