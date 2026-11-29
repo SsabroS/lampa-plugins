@@ -47,13 +47,9 @@
                 .replace(/sisi_add_param_ready/g, 'xsena_add_param_ready')
                 .replace(/component: 'sisi'/g, "component: 'xsena'")
                 .replace(/sisi_preview/g, 'xsena_preview')
-                .replace(/sisi_history/g, 'xsena_history')
-                // Дополнительно глушим addSettings на всякий случай
-                .replace(/function addSettings\(\)\s*\{[\s\S]*?\n\s*\}/, 'function addSettings(){}');
+                .replace(/sisi_history/g, 'xsena_history');
         } else {
             code = code.replace(/Клубничка/g, 'Дашенька');
-            // Глушим addSettings и у Skaz
-            code = code.replace(/function addSettings\(\)\s*\{[\s\S]*?\n\s*\}/, 'function addSettings(){}');
         }
 
         return code.replace(entryPoint, function () {
