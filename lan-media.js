@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.22.1-password-fix';
+  var VERSION = '0.23.0-mediainfo';
   var QNAP_USER = 'SsabroS';
   // Один пункт в интерфейсе: сначала прямой LAN, внешний адрес — только резерв.
   var NAS = {
@@ -24,6 +24,9 @@
   var PASSWORD_KEY = 'lan_media_qnap_password';
   var REMEMBER_KEY = 'lan_media_remember_password';
   var HIDDEN_FOLDERS_KEY = 'lan_media_hidden_folders';
+  var MEDIA_INFO_HOST = 'http://192.168.1.62:8787';
+  var MEDIA_INFO_KEY_STORAGE = 'lan_media_ffprobe_api_key';
+  var mediaInfoApiKey = '';
 
   function storageGet(key, fallback) {
     try {
@@ -54,6 +57,7 @@
     if (rememberPassword && !qnapPassword) {
       qnapPassword = String(storageGet(PASSWORD_KEY, '') || '');
     }
+    mediaInfoApiKey = String(storageGet(MEDIA_INFO_KEY_STORAGE, '') || '');
   }
 
   function persistPassword() {
@@ -120,6 +124,38 @@
       return;
     }
     callback(new Error('Нет доступного HTTP-клиента Lampa'));
+  }
+
+  function mediaInfoGet(path, params, callback) {
+    var url = MEDIA_INFO_HOST + path + (params && Object.keys(params).length ? '?' + encodeQuery(params) : '');
+    if (request && typeof request.native === 'function') {
+      try {
+        request.timeout(35000);
+        request.native(url, function (raw) {
+          callback(null, raw);
+        }, function (err, code) {
+          callback(new Error(errorText(err, code)));
+        }, null, { dataType: 'text', timeout: 35000 });
+        return;
+      } catch (e) {
+        console.warn('[LAN Media] MediaInfo native request failed, fallback to ajax');
+      }
+    }
+    if (window.$ && $.ajax) {
+      $.ajax({
+        url: url,
+        type: 'GET',
+        timeout: 35000,
+        cache: false,
+        dataType: 'text'
+      }).done(function (raw) {
+        callback(null, raw);
+      }).fail(function (xhr, status, error) {
+        callback(new Error(errorText(xhr, status) || error || 'MediaInfo request failed'));
+      });
+      return;
+    }
+    callback(new Error('Нет HTTP-клиента для MediaInfo'));
   }
 
   function xmlValue(xml, tag) {
@@ -386,6 +422,113 @@
     });
   }
 
+  function formatDuration(seconds) {
+    var value = Math.max(0, Math.floor(Number(seconds) || 0));
+    var hours = Math.floor(value / 3600);
+    var minutes = Math.floor((value % 3600) / 60);
+    var secs = value % 60;
+    return (hours ? hours + ':' + String(minutes).padStart(2, '0') : String(minutes)) + ':' + String(secs).padStart(2, '0');
+  }
+
+  function formatBitrate(value) {
+    var bitrate = Number(value) || 0;
+    if (!bitrate) return '';
+    if (bitrate >= 1000000) return (bitrate / 1000000).toFixed(1) + ' Мбит/с';
+    return Math.round(bitrate / 1000) + ' кбит/с';
+  }
+
+  function formatFps(value) {
+    var parts = String(value || '').split('/');
+    var fps = parts.length === 2 ? Number(parts[0]) / Number(parts[1]) : Number(value);
+    if (!isFinite(fps) || !fps) return '';
+    return fps.toFixed(3).replace(/0+$/, '').replace(/\.$/, '') + ' к/с';
+  }
+
+  function codecLabel(value) {
+    return String(value || '').replace(/_/g, ' ').toUpperCase();
+  }
+
+  function streamLanguage(stream) {
+    var tags = stream.tags || {};
+    var language = String(tags.language || '').toUpperCase();
+    var names = {
+      RUS: 'РУС', RUSSIAN: 'РУС', RU: 'РУС',
+      ENG: 'ENG', ENGLISH: 'ENG', EN: 'ENG',
+      UKR: 'УКР', UKRAINIAN: 'УКР', UK: 'УКР',
+      DEU: 'DEU', GER: 'DEU', FRA: 'FRA', FRE: 'FRA',
+      SPA: 'SPA', ITA: 'ITA', JPN: 'JPN', KOR: 'KOR',
+      UND: ''
+    };
+    return names.hasOwnProperty(language) ? names[language] : language;
+  }
+
+  function audioLayout(stream) {
+    if (stream.channel_layout) return String(stream.channel_layout).replace(/\(side\)/g, '').replace(/\(back\)/g, '');
+    var count = Number(stream.channels) || 0;
+    if (count === 8) return '7.1';
+    if (count === 6) return '5.1';
+    if (count === 2) return 'стерео';
+    if (count === 1) return 'моно';
+    return count ? count + ' ch' : '';
+  }
+
+  function renderProbeLines(data) {
+    var streams = data && Array.isArray(data.streams) ? data.streams : [];
+    var video = streams.filter(function (item) { return item.codec_type === 'video'; });
+    var audio = streams.filter(function (item) { return item.codec_type === 'audio'; });
+    var subtitles = streams.filter(function (item) { return item.codec_type === 'subtitle'; });
+    var format = data && data.format ? data.format : {};
+    var lines = [];
+
+    if (video.length) {
+      var v = video[0];
+      var resolution = v.width && v.height ? v.width + '×' + v.height : '';
+      var height = Number(v.height) || 0;
+      var quality = height >= 2100 ? '4K' : height >= 1400 ? '1440p' : height >= 1000 ? '1080p' : height >= 700 ? '720p' : (height ? height + 'p' : '');
+      var hdr = '';
+      if (v.color_transfer === 'smpte2084') hdr = 'HDR10 / Dolby Vision';
+      else if (v.color_transfer === 'arib-std-b67') hdr = 'HLG';
+      var videoLine = ['Видео:', quality, resolution, codecLabel(v.codec_name), v.profile || '', formatFps(v.r_frame_rate), hdr, formatBitrate(v.bit_rate)].filter(Boolean).join(' · ');
+      lines.push(videoLine);
+    } else {
+      lines.push('Видеопоток не обнаружен');
+    }
+
+    audio.forEach(function (track, index) {
+      var tags = track.tags || {};
+      var detail = [
+        streamLanguage(track),
+        codecLabel(track.codec_name),
+        audioLayout(track),
+        tags.title || tags.handler_name || '',
+        formatBitrate(track.bit_rate)
+      ].filter(Boolean);
+      lines.push('Аудио ' + (index + 1) + ': ' + (detail.join(' · ') || 'информация отсутствует'));
+    });
+
+    if (!audio.length) lines.push('Аудиодорожек не обнаружено');
+
+    subtitles.forEach(function (track, index) {
+      var tags = track.tags || {};
+      var detail = [
+        streamLanguage(track),
+        codecLabel(track.codec_name),
+        tags.title || tags.handler_name || ''
+      ].filter(Boolean);
+      lines.push('Субтитры ' + (index + 1) + ': ' + (detail.join(' · ') || 'без описания'));
+    });
+
+    if (!subtitles.length) lines.push('Субтитры: нет');
+
+    var duration = formatDuration(format.duration);
+    var size = humanSize(Number(format.size) || 0);
+    var overall = formatBitrate(format.bit_rate);
+    var footer = [duration, size, overall].filter(Boolean);
+    if (footer.length) lines.push('Файл: ' + footer.join(' · '));
+
+    return lines;
+  }
+
   var posterCache = {};
   var posterRequests = {};
   var posterCacheLoaded = false;
@@ -621,6 +764,11 @@
     var css = [
       '.lan-media-head{padding:1.1em 1.5em .8em;font-size:1.15em;font-weight:500;opacity:.92;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '.lan-media-head small{display:block;margin-top:.35em;font-size:.72em;font-weight:300;opacity:.62}',
+      '.lan-media-info{display:none;margin:0 1.5em .65em;padding:.65em 1em;border-radius:.6em;background:rgba(20,30,45,.94);font-size:.86em;line-height:1.38;max-height:10em;overflow:hidden}',
+      '.lan-media-info.is-visible{display:block}',
+      '.lan-media-info__title{font-weight:700;margin-bottom:.25em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.lan-media-info__line{opacity:.9;white-space:normal;margin:.1em 0}',
+      '.lan-media-info--error .lan-media-info__line{color:#ffb5a8}',
       '.lan-media-grid .card{border-radius:.65em;overflow:hidden}',
       '.lan-media-grid .card__view{border-radius:.65em;overflow:hidden;background:#151e2c}',
       '.lan-media-grid .lan-media-file.card--collection .card__view{padding-bottom:132%!important}',
@@ -647,13 +795,67 @@
     var nas = object.nas || currentNas;
     var stack = [{ path: object.path || SHARE_PATH, title: object.folderTitle || 'Public' }];
     var html = $('<div class="lan-media-screen"></div>');
+    var topPanel = $('<div class="lan-media-top"></div>');
     var head = $('<div class="lan-media-head"></div>');
+    var metaPanel = $('<div class="lan-media-info"></div>');
+    var mediaTimer = null;
+    var mediaRequestId = 0;
     var scroll = new Lampa.Scroll({ mask: true, over: true });
     var body = $('<div class="category-full lan-media-grid"></div>');
     var last = false;
     var videoPlaylist = [];
 
     currentNas = nas;
+
+    function clearMediaInfo() {
+      if (mediaTimer) clearTimeout(mediaTimer);
+      mediaTimer = null;
+      mediaRequestId++;
+      metaPanel.empty().removeClass('is-visible');
+    }
+
+    function showMediaInfo(title, lines, isError) {
+      metaPanel.empty();
+      metaPanel.append($('<div class="lan-media-info__title"></div>').text(title));
+      (lines || []).forEach(function (line) {
+        metaPanel.append($('<div class="lan-media-info__line"></div>').text(line));
+      });
+      if (isError) metaPanel.addClass('lan-media-info--error');
+      else metaPanel.removeClass('lan-media-info--error');
+      metaPanel.addClass('is-visible');
+    }
+
+    function scheduleMediaInfo(entry) {
+      clearMediaInfo();
+      var ticket = mediaRequestId;
+      mediaTimer = setTimeout(function () {
+        mediaTimer = null;
+        if (!mediaInfoApiKey) {
+          showMediaInfo(entry.name, ['Для получения характеристик укажи ключ MediaInfo в «Дополнительных параметрах»']);
+          return;
+        }
+        showMediaInfo(entry.name, ['Читаю характеристики видео…']);
+        mediaInfoGet('/probe', {
+          path: entry.parentPath.replace(/\/$/, '') + '/' + entry.name,
+          key: mediaInfoApiKey
+        }, function (error, raw) {
+          if (ticket !== mediaRequestId) return;
+          if (error) {
+            showMediaInfo(entry.name, ['MediaInfo недоступен: ' + error.message], true);
+            return;
+          }
+          try {
+            var data = parseJson(raw);
+            if (!data || data.ok !== true || !Array.isArray(data.streams)) {
+              throw new Error('неожиданный ответ сервера');
+            }
+            showMediaInfo(entry.name, renderProbeLines(data));
+          } catch (e) {
+            showMediaInfo(entry.name, ['Не удалось разобрать ответ MediaInfo: ' + e.message], true);
+          }
+        });
+      }, 3000);
+    }
 
     function updateHead() {
       var names = stack.map(function (part) { return part.title; });
@@ -673,6 +875,7 @@
       card.find('.card__age').remove();
 
       card.on('hover:focus', function () {
+        clearMediaInfo();
         last = card[0];
         scroll.update(card, true);
       });
@@ -686,6 +889,7 @@
     }
 
     function draw(entries, path) {
+      clearMediaInfo();
       body.empty();
       scroll.reset();
       last = false;
@@ -721,9 +925,13 @@
         var card = makeCard(title, mediaFallbackSvg(), 'file', function () {
           playFile({ name: entry.name, parentPath: path }, videoPlaylist);
         });
+        var fileEntry = { name: entry.name, parentPath: path };
+        card.on('hover:focus', function () {
+          scheduleMediaInfo(fileEntry);
+        });
         fileCards.push({
           card: card,
-          entry: { name: entry.name, parentPath: path }
+          entry: fileEntry
         });
       });
 
@@ -754,6 +962,7 @@
 
     this.load = function () {
       var current = stack[stack.length - 1];
+      clearMediaInfo();
       updateHead();
       body.empty();
       scroll.reset();
@@ -785,10 +994,12 @@
 
     this.create = function () {
       Lampa.Background.immediately('');
-      html.append(head);
+      topPanel.append(head);
+      topPanel.append(metaPanel);
+      html.append(topPanel);
       html.append(scroll.render());
       scroll.append(body);
-      scroll.minus(head);
+      scroll.minus(topPanel);
       updateHead();
       this.load();
       return this.render();
@@ -819,10 +1030,11 @@
       Lampa.Controller.toggle('content');
     };
 
-    this.pause = function () {};
-    this.stop = function () {};
+    this.pause = function () { clearMediaInfo(); };
+    this.stop = function () { clearMediaInfo(); };
     this.render = function () { return html; };
     this.destroy = function () {
+      clearMediaInfo();
       body.empty();
       scroll.destroy();
       html.remove();
@@ -915,6 +1127,43 @@
     });
   }
 
+  function editMediaInfoKey(showMenu) {
+    Lampa.Input.edit({
+      title: 'Ключ MediaInfo API',
+      value: mediaInfoApiKey,
+      free: true,
+      nosave: true,
+      nomic: true,
+      password: true
+    }, function (value) {
+      mediaInfoApiKey = String(value || '').trim();
+      storageSet(MEDIA_INFO_KEY_STORAGE, mediaInfoApiKey);
+      note(mediaInfoApiKey ? 'Ключ MediaInfo сохранён' : 'Ключ MediaInfo удалён');
+      if (showMenu) showMenu();
+    });
+  }
+
+  function checkMediaInfo(showMenu) {
+    if (!mediaInfoApiKey) {
+      note('Сначала укажи ключ MediaInfo API');
+      if (showMenu) showMenu();
+      return;
+    }
+    mediaInfoGet('/health', { key: mediaInfoApiKey }, function (error, raw) {
+      if (error) {
+        note('MediaInfo: ' + error.message);
+      } else {
+        try {
+          var result = parseJson(raw);
+          note(result.ok ? 'MediaInfo работает: ' + result.ffprobe : 'MediaInfo вернул неожиданный ответ');
+        } catch (e) {
+          note('MediaInfo: некорректный ответ сервера');
+        }
+      }
+      if (showMenu) showMenu();
+    });
+  }
+
   function additionalSettings() {
     function show() {
       Lampa.Select.show({
@@ -938,6 +1187,8 @@
               }
             }
           },
+          { title: 'Ключ MediaInfo API', subtitle: mediaInfoApiKey ? 'Ключ сохранён' : 'Не задан', action: 'mediainfo_key' },
+          { title: 'Проверить MediaInfo', action: 'mediainfo_test' },
           { title: 'Управление скрытыми папками', action: 'hidden' }
         ],
         onSelect: function (item) {
@@ -950,6 +1201,10 @@
               storageSet(PASSWORD_KEY, '');
             }
             show();
+          } else if (item.action === 'mediainfo_key') {
+            editMediaInfoKey(show);
+          } else if (item.action === 'mediainfo_test') {
+            checkMediaInfo(show);
           } else if (item.action === 'hidden') {
             restoreHiddenFolders();
           }
