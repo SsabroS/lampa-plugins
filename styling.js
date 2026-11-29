@@ -11,7 +11,7 @@
 
 
 
-/* ===== Стилизация: компактные галочки в одном списке ===== */
+/* ===== Стилизация: галочки и описания плагинов ===== */
 (function registerStyleSettings() {
     if (!window.Lampa || !Lampa.SettingsApi || !Lampa.Settings || !Lampa.Storage) return;
 
@@ -32,11 +32,11 @@
         if (!item || !item.length || item.data('bylampa-checkbox-ready')) return;
         item.data('bylampa-checkbox-ready', true);
         item.addClass('selector bylampa-style-checkbox-row');
-        item.css({'display':'flex','align-items':'center','min-height':'3.2em'});
-        item.find('.settings-param__name').css({'flex':'1 1 auto','width':'auto','max-width':'none','white-space':'normal'});
+        // Keep Lampa's native row layout so the description remains below the title.
+        item.css({'position':'relative','min-height':'3.5em','padding-right':'3.1em','box-sizing':'border-box'});
 
         var checked = Lampa.Storage.field(key) !== false;
-        var mark = $('<div class="bylampa-style-checkbox-mark" style="display:flex;align-items:center;justify-content:center;width:1.35em;height:1.35em;border:2px solid currentColor;border-radius:.2em;flex:0 0 1.35em;margin-left:1em"></div>');
+        var mark = $('<div class="bylampa-style-checkbox-mark selector" role="checkbox" aria-label="Включить плагин" style="display:flex;align-items:center;justify-content:center;width:1.35em;height:1.35em;border:2px solid currentColor;border-radius:.2em;position:absolute;right:.25em;top:50%;transform:translateY(-50%);box-sizing:content-box"></div>');
         var check = $('<span style="font-size:1.1em;line-height:1;font-weight:bold">✓</span>');
         mark.append(check);
         item.append(mark);
@@ -44,6 +44,7 @@
         function paint(value) {
             check.css('visibility', value ? 'visible' : 'hidden');
             mark.css('background', value ? 'rgba(229,160,13,.18)' : 'transparent');
+            mark.attr('aria-checked', value ? 'true' : 'false');
         }
         function toggle() {
             checked = !checked;
@@ -53,40 +54,48 @@
         }
         item.on('hover:enter', toggle);
         mark.on('click', function(e) { e.preventDefault(); e.stopPropagation(); toggle(); });
+        mark.on('hover:enter', function(e) { if (e && e.stopPropagation) e.stopPropagation(); toggle(); });
         paint(checked);
     };
 
-    function addCheckbox(key, label) {
+    function addCheckbox(key, label, description) {
         Lampa.SettingsApi.addParam({
             component:root,
             param:{name:key, type:'static', default:true},
-            field:{name:label},
+            field:{name:label, description:description || ''},
             onRender:function(item) { window.BylampaStyleCheckbox(item, key); }
         });
     }
 
-    // Nova Plus toggle and direct access to its original settings.
-    addCheckbox('bylampa_style_nova_plus_enabled', 'Nova Plus');
+    // The first Nova Plus label opens the native Nova settings immediately.
     Lampa.SettingsApi.addParam({
         component:root,
         param:{name:'bylampa_style_open_nova_plus', type:'button'},
-        field:{name:'<div class="settings-folder" style="padding:0!important"><div style="font-size:1.05em">Настройки Nova Plus</div></div>'},
-        onChange:function() { Lampa.Settings.create('nova_plus'); }
+        field:{name:'Nova Plus', description:'Нажмите, чтобы сразу открыть настройки Nova Plus'},
+        onChange:function() {
+            try {
+                Lampa.Settings.create('nova_plus');
+            } catch(error) {
+                if (Lampa.Noty && Lampa.Noty.show) Lampa.Noty.show('Не удалось открыть настройки Nova Plus: ' + error.message);
+                console.error('[ByLampa Styles] Nova Plus settings open failed', error);
+            }
+        }
     });
+    addCheckbox('bylampa_style_nova_plus_enabled', 'Включить Nova Plus', 'Включает или отключает плагин Nova Plus');
 
-    // Simple plugins do not need nested screens: each gets its own checkbox here.
+    // Simple plugins stay directly in the Styling section with a checkbox and a short description.
     [
-        ['bylampa_style_cardify_enabled','Cardify'],
-        ['bylampa_style_color_vote_enabled','Color Vote'],
-        ['bylampa_style_remove_ts_enabled','Remove TS'],
-        ['bylampa_style_trailer_off_enabled','Trailer Off'],
-        ['bylampa_style_quality_enabled','Quality'],
-        ['bylampa_style_reload_enabled','Reload'],
-        ['bylampa_style_speedtest_enabled','Speedtest'],
-        ['bylampa_style_tracks_enabled','Tracks'],
-        ['bylampa_style_torrents_style_enabled','Torrents Style']
+        ['bylampa_style_cardify_enabled','Cardify','Изменяет оформление карточек фильмов и сериалов'],
+        ['bylampa_style_color_vote_enabled','Color Vote','Добавляет голосование за цвет оформления'],
+        ['bylampa_style_remove_ts_enabled','Remove TS','Убирает метку TS из названий'],
+        ['bylampa_style_trailer_off_enabled','Trailer Off','Отключает автоматическое воспроизведение трейлеров'],
+        ['bylampa_style_quality_enabled','Quality','Показывает информацию о качестве видео'],
+        ['bylampa_style_reload_enabled','Reload','Добавляет возможность быстро перезапустить Lampa'],
+        ['bylampa_style_speedtest_enabled','Speedtest','Проверка скорости соединения'],
+        ['bylampa_style_tracks_enabled','Tracks','Управление отображением аудиодорожек и субтитров'],
+        ['bylampa_style_torrents_style_enabled','Torrents Style','Изменяет оформление списка торрентов']
     ].forEach(function(plugin) {
-        addCheckbox(plugin[0], plugin[1]);
+        addCheckbox(plugin[0], plugin[1], plugin[2]);
     });
 })();
 
