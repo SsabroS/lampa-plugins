@@ -41,8 +41,8 @@
         });
     }
 
-    addFolder('nova_plus', 'Nova Plus', 'Настройки плагина Nova Plus');
-    addFolder('ts_hider', 'Скрытие экранок', 'Настройки фильтра экранного качества');
+    addFolder('bylampa_nova_plus_settings', 'Nova Plus', 'Настройки плагина Nova Plus');
+    addFolder('bylampa_ts_hider_settings', 'Скрытие экранок', 'Настройки фильтра экранного качества');
 
 
     function addPluginToggle(id, title, description) {
@@ -184,32 +184,30 @@
 })();
 
 
-/* ===== Скрытие экранок — отдельное подменю в Стилизация ===== */
+/* ===== Скрытие экранок: настройки только внутри Стилизация ===== */
 (function(){
     if (!window.Lampa || !Lampa.SettingsApi || !Lampa.Storage) return;
     var api = Lampa.SettingsApi;
+    var nativeComponent = 'ts_hider';
+    var settingsComponent = 'bylampa_ts_hider_settings';
     var addComponent = api.addComponent;
     var addParam = api.addParam;
-    var hiddenComponent = null;
-
-    if (!(api.getComponent && api.getComponent('ts_hider'))) {
-        api.addComponent({ component:'ts_hider', name:'Скрытие экранок', icon:'<svg><use xlink:href="#sprite-settings"></use></svg>' });
-    }
+    if (api.removeComponent) api.removeComponent(nativeComponent);
+    api.addComponent({ component:settingsComponent, name:'Скрытие экранок', icon:'<svg><use xlink:href="#sprite-settings"></use></svg>' });
     api.addParam({
-        component:'ts_hider',
+        component:settingsComponent,
         param:{ name:'bylampa_style_ts_hider_enabled', type:'trigger', default:true },
         field:{ name:'Включить скрытие экранок', description:'Включает или отключает фильтр экранного качества' },
         onChange:function(){
             if (window.location && typeof window.location.reload === 'function') window.location.reload();
         }
     });
-
     api.addComponent = function(config){
-        if (config && (config.name === 'Скрытие экранок' || config.component === 'ts_hider')) { hiddenComponent = config.component; return; }
+        if (config && (config.name === 'Скрытие экранок' || config.component === nativeComponent)) return;
         return addComponent.apply(this, arguments);
     };
     api.addParam = function(config){
-        if (config && (config.component === hiddenComponent || config.component === 'ts_hider')) config.component = 'ts_hider';
+        if (config && config.component === nativeComponent) config.component = settingsComponent;
         return addParam.apply(this, arguments);
     };
 })();
@@ -261,17 +259,18 @@
 })();
 
 
-/* ===== Nova Plus — отдельное подменю в Стилизация ===== */
+/* ===== Nova Plus: настройки только внутри Стилизация ===== */
 (function(){
     if (!window.Lampa || !Lampa.SettingsApi || !Lampa.Storage) return;
     var api = Lampa.SettingsApi;
+    var nativeComponent = 'nova_plus';
+    var settingsComponent = 'bylampa_nova_plus_settings';
     var addComponent = api.addComponent;
     var addParam = api.addParam;
-    if (!(api.getComponent && api.getComponent('nova_plus'))) {
-        api.addComponent({ component:'nova_plus', name:'Nova Plus', icon:'<svg><use xlink:href="#sprite-settings"></use></svg>' });
-    }
+    if (api.removeComponent) api.removeComponent(nativeComponent);
+    api.addComponent({ component:settingsComponent, name:'Nova Plus', icon:'<svg><use xlink:href="#sprite-settings"></use></svg>' });
     api.addParam({
-        component:'nova_plus',
+        component:settingsComponent,
         param:{ name:'bylampa_style_nova_plus_enabled', type:'trigger', default:true },
         field:{ name:'Включить Nova Plus', description:'Включает или отключает плагин Nova Plus' },
         onChange:function(){
@@ -279,11 +278,11 @@
         }
     });
     api.addComponent = function(config){
-        if (config && (config.component === 'nova_plus' || config.name === 'Nova Plus')) return;
+        if (config && (config.component === nativeComponent || config.name === 'Nova Plus')) return;
         return addComponent.apply(this, arguments);
     };
     api.addParam = function(config){
-        if (config && config.component === 'nova_plus') config.component = 'nova_plus';
+        if (config && config.component === nativeComponent) config.component = settingsComponent;
         return addParam.apply(this, arguments);
     };
 })();
