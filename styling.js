@@ -116,7 +116,7 @@
                 component: 'bylampa_styles',
                 param: {
                     name: 'bylampa_style_cardify_enabled',
-                    type: 'trigger',
+                    type: 'checkbox',
                     default: true
                 },
                 field: {
@@ -158,7 +158,7 @@
                  component: 'bylampa_styles',
                  param: {
                      name: 'bylampa_style_color_vote_enabled',
-                     type: 'trigger',
+                     type: 'checkbox',
                      default: true
                  },
                  field: {
@@ -208,7 +208,7 @@
             component: 'bylampa_styles',
             param: {
                 name: 'bylampa_style_remove_ts_enabled',
-                type: 'trigger',
+                type: 'checkbox',
                 default: true
             },
             field: {
