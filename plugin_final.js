@@ -347,28 +347,75 @@
         });
     }
 
-    // Убираем раздел источника из корневого списка настроек,
-    // но оставляем компонент зарегистрированным для вызова его настроек.
-    function hideDashenkaSettingsFromRoot() {
-        var api = Lampa.SettingsApi;
-        if (!api || typeof api.allComponents !== 'function' || api.__dashenkaRootFilter) return;
 
-        var originalAllComponents = api.allComponents;
-        api.allComponents = function () {
-            var components = originalAllComponents.apply(this, arguments);
-            if (!components || !components.sisi) return components;
+    var tileScaleKey = 'dashenka_plugin_tile_columns';
+    var tileScaleStyleId = 'dashenka-plugin-tile-scale';
 
-            var filtered = {};
-            Object.keys(components).forEach(function (key) {
-                if (key !== 'sisi') filtered[key] = components[key];
-            });
-            return filtered;
-        };
-        api.__dashenkaRootFilter = true;
+    function getTileColumns() {
+        var columns = parseInt(Lampa.Storage.field(tileScaleKey), 10);
+        return columns >= 2 && columns <= 8 ? columns : 4;
+    }
+
+    function applyTileScale() {
+        var columns = getTileColumns();
+        var width = (100 / columns).toFixed(4) + '%';
+        var style = document.getElementById(tileScaleStyleId);
+
+        if (!style) {
+            style = document.createElement('style');
+            style.id = tileScaleStyleId;
+            document.head.appendChild(style);
+        }
+
+        // Селекторы ограничены активностями источника Дашенька и её сохранёнными разделами.
+        // Главная, каталоги и карточки других плагинов не затрагиваются.
+        style.textContent = [
+            '[class*="activity--sisi_view_"] .card,',
+            '[class*="activity--sisi_"] .card,',
+            '.activity--dashenka_saved .card {',
+            '  width: ' + width + ' !important;',
+            '  max-width: ' + width + ' !important;',
+            '  flex: 0 0 ' + width + ' !important;',
+            '}'
+        ].join('\\n');
+    }
+
+    function registerTileScaleSetting() {
+        if (!Lampa.SettingsApi || !Lampa.Storage) return;
+
+        Lampa.SettingsApi.addParam({
+            component: 'sisi',
+            param: {
+                name: tileScaleKey,
+                type: 'select',
+                default: '4',
+                values: [
+                    { title: 'Очень крупные — 2 в ряд', value: '2' },
+                    { title: 'Крупные — 3 в ряд', value: '3' },
+                    { title: 'Стандартные — 4 в ряд', value: '4' },
+                    { title: '5 плиток в ряд', value: '5' },
+                    { title: 'Компактные — 6 в ряд', value: '6' },
+                    { title: '7 плиток в ряд', value: '7' },
+                    { title: 'Очень мелкие — 8 в ряд', value: '8' }
+                ]
+            },
+            field: {
+                name: 'Масштаб плиток Дашеньки',
+                description: 'Меняет размер плиток только в списках Дашеньки и не влияет на главную Lampa.'
+            },
+            onChange: function (value) {
+                var columns = parseInt(value, 10);
+                if (columns >= 2 && columns <= 8 && Lampa.Storage.set) {
+                    Lampa.Storage.set(tileScaleKey, String(columns));
+                }
+                applyTileScale();
+            }
+        });
+
+        applyTileScale();
     }
 
     function start() {
-        hideDashenkaSettingsFromRoot();
         var style = document.createElement('style');
         style.textContent = [
             '.ad-preroll { display: none !important; }'
@@ -378,6 +425,7 @@
         Lampa.Component.add(savedComponent, SavedView);
 
         Promise.all(sources.map(installSource)).then(function () {
+            registerTileScaleSetting();
             Lampa.Menu.addButton('<span aria-hidden="true" style="display:inline-block;color:#ff1744;font-size:2.5em;font-weight:700;line-height:0.8;text-shadow:0 0 5px rgba(255,23,68,.35);">♥</span>', 'Дашенька', openMenu);
         });
     }
