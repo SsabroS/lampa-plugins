@@ -1,14 +1,19 @@
 services:
   qnap-media-info:
-    image: lan-media-qnap-info:1.0.0
-    build: https://github.com/SsabroS/lampa-plugins.git#main:qnap-media-info
+    image: python:3.12-alpine
     container_name: qnap-media-info
     restart: unless-stopped
     ports:
-      - "8787:8787"
+      - "192.168.1.62:8787:8787"
     environment:
       MEDIA_ROOT: /media
-      API_KEY: "CHANGE_THIS_TO_A_LONG_RANDOM_TOKEN"
+      API_KEY: "REPLACE_WITH_YOUR_OWN_LONG_RANDOM_KEY"
       PORT: "8787"
+    working_dir: /app
+    command: >
+      sh -c "apk add --no-cache ffmpeg &&
+      python -m pip install --no-cache-dir 'fastapi>=0.115,<1' 'uvicorn[standard]>=0.34,<1' &&
+      wget -qO /app/app.py https://raw.githubusercontent.com/SsabroS/lampa-plugins/main/qnap-media-info/app.py &&
+      uvicorn app:app --host 0.0.0.0 --port 8787"
     volumes:
       - /share/Public:/media:ro
