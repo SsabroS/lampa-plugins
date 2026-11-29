@@ -70,25 +70,8 @@
         onChange:askRestart
     });
 
-    function hideShotsSettings() {
-        try {
-            if (Lampa.Storage.field('bylampa_style_hide_shots_enabled') !== true) return;
-            if (Lampa.SettingsApi && Lampa.SettingsApi.removeComponent) {
-                Lampa.SettingsApi.removeComponent('shots');
-            }
-        } catch(error) {
-            console.error('[ByLampa Styles] Could not hide Shots settings', error);
-        }
-    }
-
-    // Shots may register its component after this plugin; run after appready too.
-    hideShotsSettings();
-    if (Lampa.Listener && Lampa.Listener.follow) {
-        Lampa.Listener.follow('appready', function() {
-            setTimeout(hideShotsSettings, 800);
-            setTimeout(hideShotsSettings, 2200);
-        });
-    }
+    // Shots is filtered from the root SettingsApi component list below,
+    // so its registration and parameters remain intact.
 })();
 
 
@@ -195,7 +178,7 @@
  function targetForId(id){if(id==='nova_plus'||id==='ts_hider')return id==='nova_plus'?targets['Nova Plus']:targets['Скрытие экранок'];var found='';Object.keys(nativeIds).some(function(t){if(nativeIds[t][id]){found=t;return true;}return false;});return found;}
  function move(oldId,t){if(!oldId||!t||oldId===t)return;var list=api.getParam?api.getParam(oldId):null;(list||[]).slice().forEach(function(p){var m={};Object.keys(p).forEach(function(k){m[k]=p[k];});m.component=t;nativeAddParam.call(api,m);});if(api.removeComponent)api.removeComponent(oldId);else if(api.removeParams)api.removeParams(oldId);}
  function reg(title,t){if(!(api.getComponent&&api.getComponent(t)))nativeAddComponent.call(api,{component:t,name:title,icon:'<svg><use xlink:href="#sprite-settings"></use></svg>'});nativeAddParam.call(api,{component:t,param:{name:t===targets['Nova Plus']?'bylampa_style_nova_plus_enabled':'bylampa_style_ts_hider_enabled',type:'trigger',default:true},field:{name:t===targets['Nova Plus']?'Включить Nova Plus':'Включить скрытие экранок',description:'Включает или отключает плагин'},onChange:function(){if(window.location&&typeof window.location.reload==='function')window.location.reload();}});}
- function collect(){var comps=nativeAllComponents?nativeAllComponents.call(api)||{}:{};var out={};Object.keys(comps).forEach(function(id){var c=comps[id]||{},t=targetFor(c)||targetForId(id);if(t){if(id!==t){nativeIds[t][id]=true;move(id,t);}}else out[id]=c;});return out;}
+ function collect(){var comps=nativeAllComponents?nativeAllComponents.call(api)||{}:{};var out={};Object.keys(comps).forEach(function(id){var c=comps[id]||{};var hideShots=Lampa.Storage&&Lampa.Storage.field('bylampa_style_hide_shots_enabled')===true;var shotsName=String(c.name||'').trim().toLowerCase()==='shots';var shotsId=String(id||'').trim().toLowerCase()==='shots'||String(c.component||'').trim().toLowerCase()==='shots';if(hideShots&&(shotsName||shotsId))return;var t=targetFor(c)||targetForId(id);if(t){if(id!==t){nativeIds[t][id]=true;move(id,t);}}else out[id]=c;});return out;}
  reg('Nova Plus',targets['Nova Plus']);reg('Скрытие экранок',targets['Скрытие экранок']);
  collect();
  api.allComponents=function(){return collect();};
