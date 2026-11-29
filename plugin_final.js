@@ -377,7 +377,7 @@
             '  max-width: ' + width + ' !important;',
             '  flex: 0 0 ' + width + ' !important;',
             '}'
-        ].join('\\n');
+        ].join('\n');
     }
 
     function registerTileScaleSetting() {
