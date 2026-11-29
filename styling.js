@@ -28,20 +28,7 @@
         }
     }
 
-    // Nova Plus first: tapping the label opens Nova's actual settings page.
-    Lampa.SettingsApi.addParam({
-        component:root,
-        param:{name:'bylampa_style_open_nova_plus', type:'button'},
-        field:{name:'Nova Plus', description:'Открыть настройки Nova Plus'},
-        onChange:function() {
-            try {
-                Lampa.Settings.create('nova_plus');
-            } catch(error) {
-                if (Lampa.Noty && Lampa.Noty.show) Lampa.Noty.show('Не удалось открыть настройки Nova Plus: ' + error.message);
-                console.error('[ByLampa Styles] Nova Plus settings open failed', error);
-            }
-        }
-    });
+    // Nova Plus keeps its original native entry; no duplicate shortcut in Styling.
 
     function addPluginToggle(id, title, description) {
         Lampa.SettingsApi.addParam({
@@ -59,6 +46,34 @@
     addPluginToggle('speedtest', 'Speedtest', 'Проверка скорости соединения');
     addPluginToggle('tracks', 'Tracks', 'Оформление аудиодорожек и субтитров');
     addPluginToggle('torrents_style', 'Torrents Style', 'Изменяет оформление списка торрентов');
+
+    // Hide only the Shots settings component from the Settings navigation.
+    Lampa.SettingsApi.addParam({
+        component:root,
+        param:{name:'bylampa_style_hide_shots_enabled', type:'trigger', default:false},
+        field:{name:'Скрыть Shots в настройках', description:'Убирает пункт Shots из списка настроек, не отключая сам плагин'},
+        onChange:askRestart
+    });
+
+    function hideShotsSettings() {
+        try {
+            if (Lampa.Storage.field('bylampa_style_hide_shots_enabled') !== true) return;
+            if (Lampa.SettingsApi && Lampa.SettingsApi.removeComponent) {
+                Lampa.SettingsApi.removeComponent('shots');
+            }
+        } catch(error) {
+            console.error('[ByLampa Styles] Could not hide Shots settings', error);
+        }
+    }
+
+    // Shots may register its component after this plugin; run after appready too.
+    hideShotsSettings();
+    if (Lampa.Listener && Lampa.Listener.follow) {
+        Lampa.Listener.follow('appready', function() {
+            setTimeout(hideShotsSettings, 800);
+            setTimeout(hideShotsSettings, 2200);
+        });
+    }
 })();
 
 
