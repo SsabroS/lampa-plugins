@@ -9,11 +9,11 @@ services:
       MEDIA_ROOT: /media
       API_KEY: "REPLACE_WITH_YOUR_OWN_LONG_RANDOM_KEY"
       PORT: "8787"
-    working_dir: /app
     command: >
-      sh -c "apk add --no-cache ffmpeg &&
+      sh -c "mkdir -p /app &&
+      apk add --no-cache ffmpeg &&
       python -m pip install --no-cache-dir 'fastapi>=0.115,<1' 'uvicorn[standard]>=0.34,<1' &&
       wget -qO /app/app.py https://raw.githubusercontent.com/SsabroS/lampa-plugins/main/qnap-media-info/app.py &&
-      uvicorn app:app --host 0.0.0.0 --port 8787"
+      uvicorn app:app --app-dir /app --host 0.0.0.0 --port 8787"
     volumes:
       - /share/Public:/media:ro
