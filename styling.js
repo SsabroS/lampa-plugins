@@ -11,9 +11,9 @@
 
 
 
-/* ===== Меню Стилизация ===== */
+/* ===== Меню Стилизация и реальные checkbox-переключатели ===== */
 (function registerStylePluginMenus() {
-    if (!window.Lampa || !Lampa.SettingsApi || !Lampa.Settings) return;
+    if (!window.Lampa || !Lampa.SettingsApi || !Lampa.Settings || !Lampa.Storage) return;
 
     var root = 'bylampa_styles';
     var icon = '<svg><use xlink:href="#sprite-settings"></use></svg>';
@@ -24,9 +24,7 @@
 
     function openSettings(component, backTo) {
         Lampa.Settings.create(component, {
-            onBack: function() {
-                Lampa.Settings.create(backTo || root);
-            }
+            onBack: function() { Lampa.Settings.create(backTo || root); }
         });
     }
 
@@ -36,29 +34,60 @@
         }
     }
 
-    // Nova Plus — быстрый переключатель в самом верху раздела.
-    Lampa.SettingsApi.addParam({
-        component:root,
-        param:{name:'bylampa_style_nova_plus_enabled', type:'checkbox', default:true},
-        field:{name:'Nova Plus', description:'Включить или отключить Nova Plus'},
-        onChange:askRestart
-    });
+    // Lampa SettingsApi не поддерживает type="checkbox". Рисуем настоящий input
+    // внутри static-параметра и обрабатываем OK/клик, сохраняя значение в Storage.
+    window.BylampaStyleCheckbox = function(item, key) {
+        if (!item || !item.length || item.data('bylampa-checkbox-ready')) return;
+        item.data('bylampa-checkbox-ready', true);
+        item.addClass('selector bylampa-style-checkbox-row');
 
-    var novaScreen = 'bylampa_style_nova_plus_menu';
-    if (!(Lampa.SettingsApi.getComponent && Lampa.SettingsApi.getComponent(novaScreen))) {
-        Lampa.SettingsApi.addComponent({component:novaScreen, name:'Nova Plus', icon:icon});
+        var checked = Lampa.Storage.field(key) !== false;
+        var input = $('<input type="checkbox" class="bylampa-style-checkbox-input" aria-label="Включить плагин">');
+        input.prop('checked', checked).css({
+            width:'1.35em', height:'1.35em', margin:'0 1.2em 0 0',
+            'accent-color':'#e5a00d', 'flex-shrink':'0', 'pointer-events':'none'
+        });
+        var mark = $('<div class="bylampa-style-checkbox-mark" style="display:flex;align-items:center;justify-content:center;width:1.6em;height:1.6em;border:2px solid currentColor;border-radius:.2em;opacity:.9;flex-shrink:0"></div>');
+        var check = $('<span style="font-size:1.2em;line-height:1">✓</span>');
+        mark.append(check);
+        item.append(mark);
+        item.css({'display':'flex','align-items':'center'});
+        item.find('.settings-param__name').css({'flex':'1'});
+        mark.css({'margin-left':'auto'});
+        check.css({'visibility':checked?'visible':'hidden'});
+
+        function paint(value) {
+            input.prop('checked', value);
+            check.css({'visibility':value?'visible':'hidden'});
+            mark.css({'background':value?'rgba(229,160,13,.18)':'transparent'});
+        }
+        function toggle() {
+            checked = !checked;
+            Lampa.Storage.set(key, checked);
+            paint(checked);
+            askRestart();
+        }
+        item.on('hover:enter', toggle);
+        mark.on('click', function(e) { e.preventDefault(); e.stopPropagation(); toggle(); });
+        paint(checked);
+    };
+
+    function addCheckbox(component, key, label, description) {
+        Lampa.SettingsApi.addParam({
+            component:component,
+            param:{name:key, type:'static', default:true},
+            field:{name:label, description:description || ''},
+            onRender:function(item) { window.BylampaStyleCheckbox(item, key); }
+        });
     }
+
+    // Nova Plus — toggle in the root and direct entry to its native settings.
+    addCheckbox(root, 'bylampa_style_nova_plus_enabled', 'Nova Plus', 'Включить или отключить Nova Plus');
     Lampa.SettingsApi.addParam({
         component:root,
         param:{name:'bylampa_style_open_nova_plus', type:'button'},
-        field:{name:'<div class="settings-folder" style="padding:0!important"><div style="font-size:1.15em">Настройки Nova Plus</div><div style="opacity:.65;font-size:.9em">Дополнительные параметры</div></div>'},
-        onChange:function() { openSettings(novaScreen, root); }
-    });
-    Lampa.SettingsApi.addParam({
-        component:novaScreen,
-        param:{name:'bylampa_style_nova_plus_open_native', type:'button'},
-        field:{name:'<div class="settings-folder" style="padding:0!important"><div style="font-size:1.1em">Открыть настройки Nova Plus</div></div>'},
-        onChange:function() { openSettings('nova_plus', novaScreen); }
+        field:{name:'<div class="settings-folder" style="padding:0!important"><div style="font-size:1.15em">Настройки Nova Plus</div><div style="opacity:.65;font-size:.9em">Открыть параметры Nova Plus</div></div>'},
+        onChange:function() { openSettings('nova_plus', root); }
     });
 
     var plugins = [
@@ -72,7 +101,6 @@
 
     plugins.forEach(function(plugin) {
         var screen = 'bylampa_style_' + plugin.id + '_menu';
-
         if (!(Lampa.SettingsApi.getComponent && Lampa.SettingsApi.getComponent(screen))) {
             Lampa.SettingsApi.addComponent({component:screen, name:plugin.name, icon:icon});
         }
@@ -84,12 +112,7 @@
             onChange:function() { openSettings(screen, root); }
         });
 
-        Lampa.SettingsApi.addParam({
-            component:screen,
-            param:{name:'bylampa_style_' + plugin.id + '_enabled', type:'checkbox', default:true},
-            field:{name:'Включить плагин', description:'Отключает только этот плагин'},
-            onChange:askRestart
-        });
+        addCheckbox(screen, 'bylampa_style_' + plugin.id + '_enabled', 'Включить плагин', 'Отключает только этот плагин');
     });
 })();
 
@@ -116,13 +139,14 @@
                 component: 'bylampa_styles',
                 param: {
                     name: 'bylampa_style_cardify_enabled',
-                    type: 'checkbox',
+                    type: 'static',
                     default: true
                 },
                 field: {
                     name: 'Cardify',
                     description: 'Изменяет оформление страницы фильма или сериала'
                 },
+                onRender: function(item) { window.BylampaStyleCheckbox(item, 'bylampa_style_cardify_enabled'); },
                 onChange: function () {
                     if (window.confirm('Настройки стилизации изменены. Перезапустить Lampa сейчас?')) {
                         if (window.location && typeof window.location.reload === 'function') {
@@ -158,14 +182,15 @@
                  component: 'bylampa_styles',
                  param: {
                      name: 'bylampa_style_color_vote_enabled',
-                     type: 'checkbox',
+                     type: 'static',
                      default: true
                  },
                  field: {
                      name: 'Color Vote',
                      description: 'Изменяет оформление цветных оценок'
                  },
-                 onChange: function () {
+                 onRender: function(item) { window.BylampaStyleCheckbox(item, 'bylampa_style_color_vote_enabled'); },
+                onChange: function () {
                     if (window.confirm('Настройки стилизации изменены. Перезапустить Lampa сейчас?')) {
                         if (window.location && typeof window.location.reload === 'function') {
                             window.location.reload();
@@ -208,14 +233,15 @@
             component: 'bylampa_styles',
             param: {
                 name: 'bylampa_style_remove_ts_enabled',
-                type: 'checkbox',
+                type: 'static',
                 default: true
             },
             field: {
                 name: 'Remove TS',
                 description: 'Скрывает карточки с экранным качеством'
             },
-            onChange: function () {
+            onRender: function(item) { window.BylampaStyleCheckbox(item, 'bylampa_style_remove_ts_enabled'); },
+                onChange: function () {
                     if (window.confirm('Настройки стилизации изменены. Перезапустить Lampa сейчас?')) {
                         if (window.location && typeof window.location.reload === 'function') {
                             window.location.reload();
