@@ -344,7 +344,7 @@
  if(!window.Lampa||!Lampa.Storage||window.ssabrosCardScaleIntegrated)return;
  window.ssabrosCardScaleIntegrated=true;
  window.ssabrosCardScaleStarted=true;
- function getPercent(){var value=parseInt(Lampa.Storage.field(KEY),10);return value===25||value===50||value===75||value===100?value:100;}
+ function getPercent(){var value=parseInt(Lampa.Storage.field(KEY),10);return value===25||value===50||value===75||value===100||value===125||value===150||value===175||value===200?value:100;}
  function applyScale(){
   var style=document.getElementById(STYLE_ID);
   if(Lampa.Storage.field(ENABLE)===false){if(style&&style.parentNode)style.parentNode.removeChild(style);return;}
@@ -355,7 +355,7 @@
  window.ssabrosApplyCardScale=applyScale;
  function registerScaleParam(){
   if(!Lampa.SettingsApi)return;
-  Lampa.SettingsApi.addParam({component:'bylampa_card_scale_settings',param:{name:KEY,type:'select',default:'100',values:{'25':'Очень мелкие — 25%','50':'Мелкие — 50%','75':'Уменьшенные — 75%','100':'Оригинал — 100%'}},field:{name:'Масштаб постеров',description:'Размер карточек в процентах. Изменение применяется сразу.'},onChange:function(value){var percent=parseInt(value,10);if(percent===25||percent===50||percent===75||percent===100){if(Lampa.Storage.set)Lampa.Storage.set(KEY,String(percent));}applyScale();}});
+  Lampa.SettingsApi.addParam({component:'bylampa_card_scale_settings',param:{name:KEY,type:'select',default:'100',values:{'25':'Очень мелкие — 25%','50':'Мелкие — 50%','75':'Уменьшенные — 75%','100':'Оригинал — 100%','125':'Увеличенные — 125%','150':'Крупные — 150%','175':'Очень крупные — 175%','200':'Максимальные — 200%'}},field:{name:'Масштаб постеров',description:'Размер карточек в процентах. Изменение применяется сразу.'},onChange:function(value){var percent=parseInt(value,10);if(percent===25||percent===50||percent===75||percent===100||percent===125||percent===150||percent===175||percent===200){if(Lampa.Storage.set)Lampa.Storage.set(KEY,String(percent));}applyScale();}});
  }
  registerScaleParam();
  if(window.appready)applyScale();else if(Lampa.Listener&&Lampa.Listener.follow)Lampa.Listener.follow('app',function(event){if(event.type==='ready')applyScale();});
