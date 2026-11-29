@@ -122,6 +122,9 @@ def probe(path: str, key: str = Query(default="")) -> dict[str, Any]:
         "ok": True,
         "file": media_file.name,
         "format": data.get("format", {}),
+        # TorrServer/Lampa-compatible raw FFprobe stream list.
+        "streams": streams,
+        # Convenient grouped collections for diagnostics.
         "video": video,
         "audio": audio,
         "subtitles": subtitles,
