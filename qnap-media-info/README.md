@@ -1,34 +1,32 @@
-# QNAP TS-462 Media Info (FFprobe)
+# QNAP TS-462 Media Info
 
-Small read-only metadata service for LAN Media. It returns video resolution/codec and audio-track language, title, codec and channel layout.
+A small, read-only FFprobe HTTP service for LAN Media.
 
-## Security
+## Deploy with Container Station
 
-- The QNAP media share is mounted read-only (`/media:ro`).
-- Every request requires an API key.
-- Paths are normalized and restricted to the mounted media root.
-- Do not forward TCP port 8787 from your router to the internet.
-- The service does not expose file contents or arbitrary filesystem paths.
+1. Open Container Station.
+2. For Container Station 2: choose **Create → Create Application**. For Container Station 3: choose **Applications → Create**.
+3. Set the application name to `qnap-media-info`.
+4. Paste the contents of `docker-compose.yml` into the YAML editor.
+5. Replace `CHANGE_THIS_TO_A_LONG_RANDOM_TOKEN` in `API_KEY` with a long random value (at least 32 characters). Keep it; the same value will be entered in the Lampa plugin when integration is enabled.
+6. The compose file mounts `/share/Public` read-only. If the QNAP shared-folder path is different, replace that left-hand path with the actual host path.
+7. Validate the YAML and create the application.
 
-## Install in Container Station
+Container Station builds the image from the public GitHub repository. It must be able to reach GitHub, Docker Hub, Alpine package repositories, and PyPI during the first build.
 
-1. Confirm the QNAP shared-folder path for the Public share. The default in this compose file is `/share/Public`.
-2. Copy this folder to QNAP, open Container Station, and create a new application from `docker-compose.yml`.
-3. Copy `.env.example` to `.env` and set a long random `FFPROBE_API_KEY`.
-4. Start the application.
-5. On a device in the home LAN, test:
-   `http://192.168.1.62:8787/health?key=YOUR_KEY`
+## Test
 
-A successful response contains `"ok": true` and an FFprobe version.
+From a device on the home LAN, open:
 
-If QNAP uses a different real path for the share, update `QNAP_PUBLIC_PATH`. Use the actual shared-folder path shown by QNAP; do not mount the same path read-write.
+`http://192.168.1.62:8787/health?key=YOUR_API_KEY`
 
-## Lampa settings
+A successful response contains `"ok": true` and the FFprobe version.
 
-In **QNAP TS-462 → Дополнительные параметры** set:
+Do not forward TCP port 8787 from the router to the internet. The media share is mounted read-only.
 
-- FFprobe URL: `http://192.168.1.62:8787`
-- FFprobe key: the same `FFPROBE_API_KEY` value
-- Show media details on focus: enabled
+## API
 
-The plugin waits three seconds after a video card receives focus, then calls `/probe`. Without the service or with a blank URL, the plugin displays only information parsed from the filename and keeps browsing/playback available.
+- `GET /health?key=...` — service health and FFprobe version.
+- `GET /probe?path=/Public/path/to/video.mkv&key=...` — FFprobe metadata, including a raw `streams` array and grouped video/audio/subtitle arrays.
+
+The service is deployed separately from the Lampa plugin. The next plugin update must connect to this API before the media details appear in Lampa.
