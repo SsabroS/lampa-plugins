@@ -28,7 +28,22 @@
         }
     }
 
-    // Nova Plus keeps its original native entry; no duplicate shortcut in Styling.
+    function addFolder(id, title, description) {
+        Lampa.SettingsApi.addParam({
+            component: root,
+            param: { name: 'bylampa_style_folder_' + id, type: 'button' },
+            field: { name: title, description: description || '' },
+            onChange: function() {
+                Lampa.Settings.create(id, {
+                    onBack: function() { Lampa.Settings.create(root); }
+                });
+            }
+        });
+    }
+
+    addFolder('nova_plus', 'Nova Plus', 'Настройки плагина Nova Plus');
+    addFolder('ts_hider', 'Скрытие экранок', 'Настройки фильтра экранного качества');
+
 
     function addPluginToggle(id, title, description) {
         Lampa.SettingsApi.addParam({
@@ -169,24 +184,32 @@
 })();
 
 
-/* ===== Скрытие экранок (настройки перенесены в Стилизация) ===== */
+/* ===== Скрытие экранок — отдельное подменю в Стилизация ===== */
 (function(){
-    if (!window.Lampa || !Lampa.SettingsApi) return;
+    if (!window.Lampa || !Lampa.SettingsApi || !Lampa.Storage) return;
     var api = Lampa.SettingsApi;
     var addComponent = api.addComponent;
     var addParam = api.addParam;
     var hiddenComponent = null;
-    api.addComponent = function(config){
-        if (config && config.name === 'Скрытие экранок') {
-            hiddenComponent = config.component;
-            return;
+
+    if (!(api.getComponent && api.getComponent('ts_hider'))) {
+        api.addComponent({ component:'ts_hider', name:'Скрытие экранок', icon:'<svg><use xlink:href="#sprite-settings"></use></svg>' });
+    }
+    api.addParam({
+        component:'ts_hider',
+        param:{ name:'bylampa_style_ts_hider_enabled', type:'trigger', default:true },
+        field:{ name:'Включить скрытие экранок', description:'Включает или отключает фильтр экранного качества' },
+        onChange:function(){
+            if (window.location && typeof window.location.reload === 'function') window.location.reload();
         }
+    });
+
+    api.addComponent = function(config){
+        if (config && config.name === 'Скрытие экранок') { hiddenComponent = config.component; return; }
         return addComponent.apply(this, arguments);
     };
     api.addParam = function(config){
-        if (config && (config.component === hiddenComponent || config.component === 'ts_hider')) {
-            config.component = 'bylampa_styles';
-        }
+        if (config && (config.component === hiddenComponent || config.component === 'ts_hider')) config.component = 'ts_hider';
         return addParam.apply(this, arguments);
     };
 })();
@@ -238,30 +261,32 @@
 })();
 
 
-/* ===== nova_plus.js (unified toggle) ===== */
+/* ===== Nova Plus — отдельное подменю в Стилизация ===== */
 (function(){
     if (!window.Lampa || !Lampa.SettingsApi || !Lampa.Storage) return;
     var api = Lampa.SettingsApi;
     var addComponent = api.addComponent;
     var addParam = api.addParam;
+    if (!(api.getComponent && api.getComponent('nova_plus'))) {
+        api.addComponent({ component:'nova_plus', name:'Nova Plus', icon:'<svg><use xlink:href="#sprite-settings"></use></svg>' });
+    }
+    api.addParam({
+        component:'nova_plus',
+        param:{ name:'bylampa_style_nova_plus_enabled', type:'trigger', default:true },
+        field:{ name:'Включить Nova Plus', description:'Включает или отключает плагин Nova Plus' },
+        onChange:function(){
+            if (window.location && typeof window.location.reload === 'function') window.location.reload();
+        }
+    });
     api.addComponent = function(config){
         if (config && (config.component === 'nova_plus' || config.name === 'Nova Plus')) return;
         return addComponent.apply(this, arguments);
     };
     api.addParam = function(config){
-        if (config && config.component === 'nova_plus') config.component = 'bylampa_styles';
+        if (config && config.component === 'nova_plus') config.component = 'nova_plus';
         return addParam.apply(this, arguments);
     };
-    api.addParam({
-        component: 'bylampa_styles',
-        param: { name: 'bylampa_style_nova_plus_enabled', type: 'trigger', default: true },
-        field: { name: 'Nova Plus', description: 'Включить или выключить Nova Plus' },
-        onChange: function(){
-            if (window.location && typeof window.location.reload === 'function') window.location.reload();
-        }
-    });
 })();
-
 (function() {
     if (!window.Lampa || !Lampa.Storage || Lampa.Storage.field('bylampa_style_nova_plus_enabled') === false) return;
     
