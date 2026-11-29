@@ -1,13 +1,14 @@
 services:
   qnap-media-info:
-    build: .
+    image: lan-media-qnap-info:1.0.0
+    build: https://github.com/SsabroS/lampa-plugins.git#main:qnap-media-info
     container_name: qnap-media-info
     restart: unless-stopped
     ports:
       - "8787:8787"
     environment:
       MEDIA_ROOT: /media
-      API_KEY: ${FFPROBE_API_KEY:?Set FFPROBE_API_KEY in the .env file}
+      API_KEY: "CHANGE_THIS_TO_A_LONG_RANDOM_TOKEN"
       PORT: "8787"
     volumes:
-      - ${QNAP_PUBLIC_PATH:-/share/Public}:/media:ro
+      - /share/Public:/media:ro
