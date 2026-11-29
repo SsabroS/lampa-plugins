@@ -40,10 +40,10 @@
                     description: 'Изменяет оформление страницы фильма или сериала'
                 },
                 onChange: function () {
-                    // Плагин применяет разметку при запуске — перезапускаем Lampa,
-                    // чтобы переключатель сразу применил выбранное состояние.
-                    if (window.location && typeof window.location.reload === 'function') {
-                        window.location.reload();
+                    if (window.confirm('Настройки стилизации изменены. Перезапустить Lampa сейчас?')) {
+                        if (window.location && typeof window.location.reload === 'function') {
+                            window.location.reload();
+                        }
                     }
                 }
             });
@@ -82,10 +82,12 @@
                      description: 'Изменяет оформление цветных оценок'
                  },
                  onChange: function () {
-                     if (window.location && typeof window.location.reload === 'function') {
-                         window.location.reload();
-                     }
-                 }
+                    if (window.confirm('Настройки стилизации изменены. Перезапустить Lampa сейчас?')) {
+                        if (window.location && typeof window.location.reload === 'function') {
+                            window.location.reload();
+                        }
+                    }
+                }
              });
          })();
 
@@ -130,10 +132,12 @@
                 description: 'Скрывает карточки с экранным качеством'
             },
             onChange: function () {
-                if (window.location && typeof window.location.reload === 'function') {
-                    window.location.reload();
+                    if (window.confirm('Настройки стилизации изменены. Перезапустить Lampa сейчас?')) {
+                        if (window.location && typeof window.location.reload === 'function') {
+                            window.location.reload();
+                        }
+                    }
                 }
-            }
         });
     })();
 
