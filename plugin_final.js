@@ -30,7 +30,7 @@
 
         code = code.replace(menuBlock, function (block, initBody) {
             if (source.id === 'xsena') {
-                return 'function init() { addFilter(); addSettings(); }';
+                return 'function init() { addFilter(); }';
             }
 
             return 'function init() {' + initBody.replace(/^\s*add\(\);/, '');
