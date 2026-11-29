@@ -30,10 +30,15 @@
 
         code = code.replace(menuBlock, function (block, initBody) {
             if (source.id === 'xsena') {
-                return 'function init() { addFilter(); addSettings(); }';
+                // Полностью отключаем меню и настройки у Xsena
+                return 'function add(){} function addSettings(){} function init() { addFilter(); }';
             }
 
-            return 'function init() {' + initBody.replace(/^\s*add\(\);/, '');
+            // У Skaz убираем вызов add() и addSettings()
+            var cleaned = initBody
+                .replace(/^\s*add\(\);/, '')
+                .replace(/addSettings\(\);?/, '');
+            return 'function init() {' + cleaned + '}';
         });
 
         if (source.id === 'xsena') {
@@ -42,9 +47,13 @@
                 .replace(/sisi_add_param_ready/g, 'xsena_add_param_ready')
                 .replace(/component: 'sisi'/g, "component: 'xsena'")
                 .replace(/sisi_preview/g, 'xsena_preview')
-                .replace(/sisi_history/g, 'xsena_history');
+                .replace(/sisi_history/g, 'xsena_history')
+                // Дополнительно глушим addSettings на всякий случай
+                .replace(/function addSettings\(\)\s*\{[\s\S]*?\n\s*\}/, 'function addSettings(){}');
         } else {
             code = code.replace(/Клубничка/g, 'Дашенька');
+            // Глушим addSettings и у Skaz
+            code = code.replace(/function addSettings\(\)\s*\{[\s\S]*?\n\s*\}/, 'function addSettings(){}');
         }
 
         return code.replace(entryPoint, function () {
@@ -62,6 +71,23 @@
     }
 
     function installSource(source) {
+        // Временно блокируем добавление нежелательных компонентов в Настройки
+        var originalAddComponent = Lampa.SettingsApi && Lampa.SettingsApi.addComponent;
+        if (originalAddComponent) {
+            Lampa.SettingsApi.addComponent = function (opts) {
+                if (!opts || !opts.name) return originalAddComponent.apply(this, arguments);
+                var name = String(opts.name).toLowerCase();
+                if (name.indexOf('xsena') !== -1 ||
+                    name.indexOf('дашенька') !== -1 ||
+                    name.indexOf('клубничка') !== -1 ||
+                    name === 'sisi') {
+                    console.log('Дашенька: заблокирован пункт настроек', opts.name);
+                    return;
+                }
+                return originalAddComponent.apply(this, arguments);
+            };
+        }
+
         return fetch(source.url).then(function (response) {
             if (!response.ok) throw new Error('HTTP ' + response.status);
             return response.text();
@@ -92,6 +118,11 @@
             });
         }).catch(function (error) {
             console.error('Дашенька: ' + source.name, error);
+        }).then(function () {
+            // Восстанавливаем оригинальный addComponent
+            if (originalAddComponent && Lampa.SettingsApi) {
+                Lampa.SettingsApi.addComponent = originalAddComponent;
+            }
         });
     }
 
@@ -165,7 +196,7 @@
         if (!item.playlistUrl) return '';
         var title = item.title.trim().toLowerCase();
         if (/\/(?:bookmarks?)(?:[/?#]|$)/i.test(item.playlistUrl) ||
-            /^(закладки|bookmarks?)$/.test(title)) return 'Закладки';
+            /^( закладки|bookmarks?)$/.test(title)) return 'Закладки';
         if (/\/history(?:[/?#]|$)/i.test(item.playlistUrl) ||
             /^(история(?: просмотров)?|history)$/.test(title)) return 'История';
         return '';
@@ -366,6 +397,7 @@
         Lampa.Component.add(savedComponent, SavedView);
 
         Promise.all(sources.map(installSource)).then(function () {
+            // Левое меню оставляем как было
             Lampa.Menu.addButton('<span aria-hidden="true">★</span>', 'Дашенька', openMenu);
         });
     }
