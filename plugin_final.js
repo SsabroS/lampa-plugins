@@ -347,7 +347,28 @@
         });
     }
 
+    // Убираем раздел источника из корневого списка настроек,
+    // но оставляем компонент зарегистрированным для вызова его настроек.
+    function hideDashenkaSettingsFromRoot() {
+        var api = Lampa.SettingsApi;
+        if (!api || typeof api.allComponents !== 'function' || api.__dashenkaRootFilter) return;
+
+        var originalAllComponents = api.allComponents;
+        api.allComponents = function () {
+            var components = originalAllComponents.apply(this, arguments);
+            if (!components || !components.sisi) return components;
+
+            var filtered = {};
+            Object.keys(components).forEach(function (key) {
+                if (key !== 'sisi') filtered[key] = components[key];
+            });
+            return filtered;
+        };
+        api.__dashenkaRootFilter = true;
+    }
+
     function start() {
+        hideDashenkaSettingsFromRoot();
         var style = document.createElement('style');
         style.textContent = [
             '.ad-preroll { display: none !important; }',
@@ -366,7 +387,7 @@
         Lampa.Component.add(savedComponent, SavedView);
 
         Promise.all(sources.map(installSource)).then(function () {
-            Lampa.Menu.addButton('<span aria-hidden="true" style="color:#e53935;font-size:1.8em;line-height:1;">♥</span>', 'Дашенька', openMenu);
+            Lampa.Menu.addButton('<span aria-hidden="true" style="display:inline-block;color:#ff1744;font-size:2.5em;font-weight:700;line-height:0.8;text-shadow:0 0 5px rgba(255,23,68,.35);">♥</span>', 'Дашенька', openMenu);
         });
     }
 
