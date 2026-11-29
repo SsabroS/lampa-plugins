@@ -71,7 +71,7 @@
   }
 
   function note(message) {
-    Lampa.Noty.show(String(message), { time: 10000 });
+    Lampa.Noty.show(String(message), { time: 1000 });
   }
 
   function getPassword() {
