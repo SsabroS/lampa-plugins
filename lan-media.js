@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.22.0-lan-media-settings';
+  var VERSION = '0.22.1-password-fix';
   var QNAP_USER = 'SsabroS';
   // Один пункт в интерфейсе: сначала прямой LAN, внешний адрес — только резерв.
   var NAS = {
@@ -35,7 +35,13 @@
   }
 
   function storageSet(key, value) {
-    try { Lampa.Storage.set(key, value); } catch (e) {}
+    try {
+      Lampa.Storage.set(key, value);
+      return true;
+    } catch (e) {
+      console.warn('[LAN Media] cannot save setting: ' + key, e);
+      return false;
+    }
   }
 
   function hiddenFolders() {
@@ -43,8 +49,18 @@
     return Array.isArray(value) ? value : [];
   }
 
-  rememberPassword = storageGet(REMEMBER_KEY, false) === true;
-  if (rememberPassword) qnapPassword = String(storageGet(PASSWORD_KEY, '') || '');
+  function refreshSavedSettings() {
+    rememberPassword = storageGet(REMEMBER_KEY, false) === true;
+    if (rememberPassword && !qnapPassword) {
+      qnapPassword = String(storageGet(PASSWORD_KEY, '') || '');
+    }
+  }
+
+  function persistPassword() {
+    if (!rememberPassword || !qnapPassword) return false;
+    storageSet(PASSWORD_KEY, qnapPassword);
+    return String(storageGet(PASSWORD_KEY, '') || '') === qnapPassword;
+  }
 
   function note(message) {
     Lampa.Noty.show(String(message), { time: 10000 });
@@ -121,10 +137,13 @@
   }
 
   function login(nas, callback) {
-    if (sessions[nas.host]) {
-      callback(null, sessions[nas.host]);
+    var cached = sessions[nas.host];
+    // Обновляем SID заранее, чтобы сессия QNAP не протухала во время работы Lampa.
+    if (cached && Date.now() - cached.createdAt < 4 * 60 * 60 * 1000) {
+      callback(null, cached.sid);
       return;
     }
+    if (cached) delete sessions[nas.host];
 
     var password = getPassword();
     if (!password) {
@@ -153,14 +172,12 @@
       var passed = xmlValue(raw, 'authPassed');
       var sid = xmlValue(raw, 'authSid');
       if (passed === '1' && sid) {
-        sessions[nas.host] = sid;
-        if (rememberPassword && qnapPassword) storageSet(PASSWORD_KEY, qnapPassword);
+        sessions[nas.host] = { sid: sid, createdAt: Date.now() };
+        persistPassword();
         callback(null, sid);
       } else {
         var twoStep = xmlValue(raw, 'need_2sv');
         var errorCode = xmlValue(raw, 'errorValue') || xmlValue(raw, 'error');
-        qnapPassword = '';
-        if (rememberPassword) storageSet(PASSWORD_KEY, '');
 
         if (twoStep === '1') {
           callback(new Error('QNAP требует код двухэтапной проверки (2FA). Ввод кода пока не подключён.'));
@@ -168,6 +185,8 @@
         }
 
         if (passed === '0' || errorCode) {
+          qnapPassword = '';
+          if (rememberPassword) storageSet(PASSWORD_KEY, '');
           callback(new Error('QNAP отклонил вход. Код QNAP: ' + (errorCode || 'не указан') + '. Проверь пароль и имя пользователя.'));
           return;
         }
@@ -183,7 +202,7 @@
     });
   }
 
-  function listFolder(nas, path, callback) {
+  function listFolder(nas, path, callback, retried) {
     login(nas, function (loginError, sid) {
       if (loginError) {
         callback(loginError);
@@ -203,7 +222,13 @@
         hidden_file: 0
       }, function (error, raw) {
         if (error) {
-          if (/401|403|invalid sid|session/i.test(error.message || '')) delete sessions[nas.host];
+          if (/401|403|invalid sid|session/i.test(error.message || '')) {
+            delete sessions[nas.host];
+            if (!retried) {
+              listFolder(nas, path, callback, true);
+              return;
+            }
+          }
           callback(error);
           return;
         }
@@ -599,7 +624,7 @@
       '.lan-media-grid .card{border-radius:.65em;overflow:hidden}',
       '.lan-media-grid .card__view{border-radius:.65em;overflow:hidden;background:#151e2c}',
       '.lan-media-grid .lan-media-file.card--collection .card__view{padding-bottom:132%!important}',
-      '.lan-media-grid .lan-media-folder{width:18%!important}',
+      '.lan-media-grid .lan-media-folder{width:12.6%!important}',
       '.lan-media-grid .lan-media-folder .card__view{padding-bottom:92%!important}',
       '.lan-media-grid .card__img{object-fit:cover}',
       '.lan-media-grid .card__title{font-size:1em;line-height:1.25;max-height:2.5em;overflow:hidden}',
@@ -866,6 +891,7 @@
       tryRoute(0, null);
     }
 
+    refreshSavedSettings();
     if (qnapPassword) {
       start();
       return;
@@ -884,6 +910,7 @@
         note('Пароль не введён');
         return;
       }
+      if (rememberPassword) persistPassword();
       start();
     });
   }
@@ -894,9 +921,22 @@
         title: 'Дополнительные параметры',
         items: [
           {
-            title: 'Сохранять пароль: ' + (rememberPassword ? 'ВКЛ' : 'ВЫКЛ'),
-            selected: rememberPassword,
-            action: 'remember'
+            title: 'Сохранять пароль',
+            checkbox: true,
+            checked: rememberPassword,
+            onCheck: function (item) {
+              rememberPassword = !!item.checked;
+              storageSet(REMEMBER_KEY, rememberPassword);
+              if (rememberPassword) {
+                var saved = persistPassword();
+                note(qnapPassword
+                  ? (saved ? 'Сохранение пароля включено' : 'Не удалось подтвердить сохранение пароля')
+                  : 'Сохранение включено: пароль запишется после следующего входа');
+              } else {
+                storageSet(PASSWORD_KEY, '');
+                note('Сохранение пароля выключено');
+              }
+            }
           },
           { title: 'Управление скрытыми папками', action: 'hidden' }
         ],
@@ -921,6 +961,7 @@
   }
 
   function mainMenu() {
+    refreshSavedSettings();
     Lampa.Select.show({
       title: 'QNAP TS-462',
       items: [
@@ -955,6 +996,15 @@
   }
 
   function init() {
+    refreshSavedSettings();
+    if (Lampa.Storage && Lampa.Storage.listener && typeof Lampa.Storage.listener.follow === 'function' && !window.__lan_media_storage_listener) {
+      Lampa.Storage.listener.follow('change', function (event) {
+        if (!event) return;
+        if (event.name === REMEMBER_KEY) rememberPassword = event.value === true;
+        if (event.name === PASSWORD_KEY && rememberPassword) qnapPassword = String(event.value || '');
+      });
+      window.__lan_media_storage_listener = true;
+    }
     addBrowserStyles();
     if (Lampa.Component && typeof Lampa.Component.add === 'function' && !window.__lan_media_browser_component_registered) {
       Lampa.Component.add('lan_media_browser', LanMediaBrowser);
