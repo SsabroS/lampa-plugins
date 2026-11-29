@@ -350,7 +350,7 @@
   if(Lampa.Storage.field(ENABLE)===false){if(style&&style.parentNode)style.parentNode.removeChild(style);return;}
   var width=(100/getColumns()).toFixed(4)+'%';
   if(!style){style=document.createElement('style');style.id=STYLE_ID;document.head.appendChild(style);}
-  style.textContent=['.layer--grid .card,','.items-cards .card,','.category-full .card,','.scroll--mask .card {','    width: '+width+' !important;','    max-width: '+width+' !important;','    flex: 0 0 '+width+' !important;','}'].join('\n');
+  style.textContent=['.layer--grid .card:not([class*="activity--sisi_"] .card):not(.activity--dashenka_saved .card),','.items-cards .card:not([class*="activity--sisi_"] .card):not(.activity--dashenka_saved .card),','.category-full .card:not([class*="activity--sisi_"] .card):not(.activity--dashenka_saved .card),','.scroll--mask .card:not([class*="activity--sisi_"] .card):not(.activity--dashenka_saved .card) {','    width: '+width+' !important;','    max-width: '+width+' !important;','    flex: 0 0 '+width+' !important;','}'].join('\n');
  }
  window.ssabrosApplyCardScale=applyScale;
  function registerScaleParam(){
