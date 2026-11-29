@@ -366,7 +366,7 @@
         Lampa.Component.add(savedComponent, SavedView);
 
         Promise.all(sources.map(installSource)).then(function () {
-            Lampa.Menu.addButton('<span aria-hidden="true">★</span>', 'Дашенька', openMenu);
+            Lampa.Menu.addButton('<span aria-hidden="true" style="color:#e53935;font-size:1.2em;">♥</span>', 'Дашенька', openMenu);
         });
     }
 
