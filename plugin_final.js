@@ -348,16 +348,17 @@
     }
 
 
-    var tileScaleKey = 'dashenka_plugin_tile_scale_percent';
+    var tileScaleKey = 'dashenka_plugin_tile_columns';
     var tileScaleStyleId = 'dashenka-plugin-tile-scale';
 
-    function getTileScale() {
-        var scale = parseInt(Lampa.Storage.field(tileScaleKey), 10);
-        return [25, 50, 75, 100].indexOf(scale) !== -1 ? scale : 100;
+    function getTileColumns() {
+        var columns = parseInt(Lampa.Storage.field(tileScaleKey), 10);
+        return columns >= 2 && columns <= 8 ? columns : 4;
     }
 
     function applyTileScale() {
-        var scale = getTileScale();
+        var columns = getTileColumns();
+        var width = (100 / columns).toFixed(4) + '%';
         var style = document.getElementById(tileScaleStyleId);
 
         if (!style) {
@@ -366,15 +367,17 @@
             document.head.appendChild(style);
         }
 
-        // Масштаб применяется только к карточкам в компонентах, используемых «Дашенькой».
-        // CSS zoom уменьшает и визуальное содержимое карточки, и занимаемое ею место.
+        // Селекторы ограничены активностями источника Дашенька и её сохранёнными разделами.
+        // Главная, каталоги и карточки других плагинов не затрагиваются.
         style.textContent = [
-            '.activity--sisi_view_skaz .card,',
-            '.activity--sisi_view_xsena .card,',
+            '[class*="activity--sisi_view_"] .card,',
+            '[class*="activity--sisi_"] .card,',
             '.activity--dashenka_saved .card {',
-            '  zoom: ' + (scale / 100) + ' !important;',
+            '  width: ' + width + ' !important;',
+            '  max-width: ' + width + ' !important;',
+            '  flex: 0 0 ' + width + ' !important;',
             '}'
-        ].join('\\n');
+        ].join('\n');
     }
 
     function registerTileScaleSetting() {
@@ -385,22 +388,25 @@
             param: {
                 name: tileScaleKey,
                 type: 'select',
-                default: '100',
+                default: '4',
                 values: {
-                    '25': '25%',
-                    '50': '50%',
-                    '75': '75%',
-                    '100': '100%'
+                    '2': 'Очень крупные — 2 в ряд',
+                    '3': 'Крупные — 3 в ряд',
+                    '4': 'Стандартные — 4 в ряд',
+                    '5': '5 плиток в ряд',
+                    '6': 'Компактные — 6 в ряд',
+                    '7': '7 плиток в ряд',
+                    '8': 'Очень мелкие — 8 в ряд'
                 }
             },
             field: {
                 name: 'Масштаб плиток',
-                description: 'Масштабирует карточки только в списках Дашеньки.'
+                description: 'Меняет размер плиток только в списках Дашеньки и не влияет на главную Lampa.'
             },
             onChange: function (value) {
-                var scale = parseInt(value, 10);
-                if ([25, 50, 75, 100].indexOf(scale) !== -1 && Lampa.Storage.set) {
-                    Lampa.Storage.set(tileScaleKey, String(scale));
+                var columns = parseInt(value, 10);
+                if (columns >= 2 && columns <= 8 && Lampa.Storage.set) {
+                    Lampa.Storage.set(tileScaleKey, String(columns));
                 }
                 applyTileScale();
             }
