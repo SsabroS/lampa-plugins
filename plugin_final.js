@@ -30,15 +30,10 @@
 
         code = code.replace(menuBlock, function (block, initBody) {
             if (source.id === 'xsena') {
-                // Полностью отключаем меню и настройки у Xsena
-                return 'function add(){} function addSettings(){} function init() { addFilter(); }';
+                return 'function init() { addFilter(); addSettings(); }';
             }
 
-            // У Skaz убираем вызов add() и addSettings()
-            var cleaned = initBody
-                .replace(/^\s*add\(\);/, '')
-                .replace(/addSettings\(\);?/, '');
-            return 'function init() {' + cleaned + '}';
+            return 'function init() {' + initBody.replace(/^\s*add\(\);/, '');
         });
 
         if (source.id === 'xsena') {
@@ -67,23 +62,6 @@
     }
 
     function installSource(source) {
-        // Временно блокируем добавление нежелательных компонентов в Настройки
-        var originalAddComponent = Lampa.SettingsApi && Lampa.SettingsApi.addComponent;
-        if (originalAddComponent) {
-            Lampa.SettingsApi.addComponent = function (opts) {
-                if (!opts || !opts.name) return originalAddComponent.apply(this, arguments);
-                var name = String(opts.name).toLowerCase();
-                if (name.indexOf('xsena') !== -1 ||
-                    name.indexOf('дашенька') !== -1 ||
-                    name.indexOf('клубничка') !== -1 ||
-                    name === 'sisi') {
-                    console.log('Дашенька: заблокирован пункт настроек', opts.name);
-                    return;
-                }
-                return originalAddComponent.apply(this, arguments);
-            };
-        }
-
         return fetch(source.url).then(function (response) {
             if (!response.ok) throw new Error('HTTP ' + response.status);
             return response.text();
@@ -114,11 +92,6 @@
             });
         }).catch(function (error) {
             console.error('Дашенька: ' + source.name, error);
-        }).then(function () {
-            // Восстанавливаем оригинальный addComponent
-            if (originalAddComponent && Lampa.SettingsApi) {
-                Lampa.SettingsApi.addComponent = originalAddComponent;
-            }
         });
     }
 
@@ -393,7 +366,6 @@
         Lampa.Component.add(savedComponent, SavedView);
 
         Promise.all(sources.map(installSource)).then(function () {
-            // Левое меню оставляем как было
             Lampa.Menu.addButton('<span aria-hidden="true">★</span>', 'Дашенька', openMenu);
         });
     }
