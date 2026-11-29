@@ -11,52 +11,80 @@
 
 
 
-/* ===== Дополнительные плагины стилизации ===== */
-(function registerAdditionalStyleSettings() {
-    if (!window.Lampa || !Lampa.SettingsApi || !Lampa.Storage) return;
+/* ===== Иерархическое меню Стилизация ===== */
+(function registerStylePluginMenus() {
+    if (!window.Lampa || !Lampa.SettingsApi || !Lampa.Settings) return;
 
-    if (!(Lampa.SettingsApi.getComponent && Lampa.SettingsApi.getComponent('bylampa_styles'))) {
+    var root = 'bylampa_styles';
+    var icon = '<svg><use xlink:href="#sprite-settings"></use></svg>';
+
+    if (!(Lampa.SettingsApi.getComponent && Lampa.SettingsApi.getComponent(root))) {
         Lampa.SettingsApi.addComponent({
-            component: 'bylampa_styles',
+            component: root,
             name: 'Стилизация',
-            icon: '<svg><use xlink:href="#sprite-settings"></use></svg>',
+            icon: icon,
             after: 'interface'
         });
     }
 
-    function askStyleRestart() {
-        if (window.confirm('Настройки стилизации изменены. Перезапустить Lampa сейчас?')) {
-            if (window.location && typeof window.location.reload === 'function') {
-                window.location.reload();
+    function openSettings(component) {
+        Lampa.Settings.create(component, {
+            onBack: function() {
+                Lampa.Settings.create(root);
             }
+        });
+    }
+
+    function askRestart() {
+        if (window.confirm('Настройки стилизации изменены. Перезапустить Lampa сейчас?')) {
+            if (window.location && typeof window.location.reload === 'function') window.location.reload();
         }
     }
 
-    var params = [
-        ['bylampa_style_trailer_off_enabled', 'Trailer Off', 'Убирает трейлер с карточки фильма или сериала'],
-        ['bylampa_style_quality_enabled', 'Quality', 'Добавляет информацию о качестве на карточки'],
-        ['bylampa_style_nova_plus_enabled', 'Nova Plus', 'Дополнительные возможности Nova Plus'],
-        ['bylampa_style_reload_enabled', 'Reload', 'Добавляет кнопку перезапуска Lampa'],
-        ['bylampa_style_speedtest_enabled', 'Speedtest', 'Добавляет инструмент проверки скорости интернета'],
-        ['bylampa_style_jackett_enabled', 'Jackett', 'Добавляет выбор торрент-парсера Jackett'],
-        ['bylampa_style_tracks_enabled', 'Tracks', 'Улучшает названия аудиодорожек и субтитров'],
-        ['bylampa_style_torrents_style_enabled', 'Torrents Style', 'Изменяет оформление списка торрентов']
+    var plugins = [
+        {id:'trailer_off', name:'Trailer Off', desc:'Управление отключением трейлеров'},
+        {id:'quality', name:'Quality', desc:'Настройки отображения качества'},
+        {id:'nova_plus', name:'Nova Plus', desc:'Оформление и дополнительные функции Nova Plus', native:'nova_plus'},
+        {id:'reload', name:'Reload', desc:'Кнопка перезапуска Lampa'},
+        {id:'speedtest', name:'Speedtest', desc:'Инструмент проверки скорости'},
+        {id:'jackett', name:'Jackett', desc:'Настройки и выбор парсера Jackett', native:'jackett'},
+        {id:'tracks', name:'Tracks', desc:'Оформление аудиодорожек и субтитров'},
+        {id:'torrents_style', name:'Torrents Style', desc:'Оформление списка торрентов'}
     ];
 
-    params.forEach(function(item) {
+    plugins.forEach(function(plugin) {
+        var screen = plugin.native || ('bylampa_style_' + plugin.id + '_menu');
+        if (!(Lampa.SettingsApi.getComponent && Lampa.SettingsApi.getComponent(screen))) {
+            Lampa.SettingsApi.addComponent({
+                component: screen,
+                name: plugin.name,
+                icon: icon
+            });
+        }
+
+        // Parent level: each plugin is a navigable submenu, not a flat toggle.
         Lampa.SettingsApi.addParam({
-            component: 'bylampa_styles',
-            param: {
-                name: item[0],
-                type: 'trigger',
-                default: true
-            },
-            field: {
-                name: item[1],
-                description: item[2]
-            },
-            onChange: askStyleRestart
+            component: root,
+            param: {name:'bylampa_style_open_' + plugin.id, type:'button'},
+            field: {name:'<div class="settings-folder" style="padding:0!important"><div style="font-size:1.15em">' + plugin.name + '</div><div style="opacity:.65;font-size:.9em">' + plugin.desc + '</div></div>'},
+            onChange: function() { openSettings(screen); }
         });
+
+        // Plugin enable toggle is placed inside its own submenu.
+        Lampa.SettingsApi.addParam({
+            component: screen,
+            param: {name:'bylampa_style_' + plugin.id + '_enabled', type:'trigger', default:true},
+            field: {name:'Включить плагин', description:'Отключает только этот плагин'},
+            onChange: askRestart
+        });
+    });
+
+    // Jackett's original plugin settings are exposed from its styling submenu.
+    Lampa.SettingsApi.addParam({
+        component: 'bylampa_style_jackett_menu',
+        param: {name:'bylampa_style_jackett_open_native', type:'button'},
+        field: {name:'<div class="settings-folder" style="padding:0!important"><div style="font-size:1.1em">Дополнительные настройки Jackett</div></div>'},
+        onChange: function() { openSettings('jackett'); }
     });
 })();
 
