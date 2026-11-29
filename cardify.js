@@ -6,14 +6,14 @@
         // Общий раздел настроек стилизации Lampa
         (function registerStyleSettings() {
             if (!window.Lampa || !Lampa.SettingsApi || !Lampa.Storage) return;
-            if (Lampa.SettingsApi.getComponent && Lampa.SettingsApi.getComponent('bylampa_styles')) return;
-
-            Lampa.SettingsApi.addComponent({
+            if (!(Lampa.SettingsApi.getComponent && Lampa.SettingsApi.getComponent('bylampa_styles'))) {
+                Lampa.SettingsApi.addComponent({
                 component: 'bylampa_styles',
                 name: 'Стилизация',
                 icon: '<svg><use xlink:href="#sprite-settings"></use></svg>',
                 after: 'interface'
-            });
+                });
+            }
 
             Lampa.SettingsApi.addParam({
                 component: 'bylampa_styles',
