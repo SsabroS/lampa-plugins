@@ -26,30 +26,40 @@
     ];
 
     function prepareScript(code, source) {
-        var menuBlock = /function add\(\)\s*\{[\s\S]*?function init\(\)\s*\{([\s\S]*?)(?=\r?\n\s*if \(window\.appready\) init\(\);)/;
         var entryPoint = 'function startPlugin() {';
 
-        if (!menuBlock.test(code) || code.indexOf(entryPoint) === -1) {
-            throw new Error('Изменилась структура плагина ' + source.name);
-        }
+        if (source.id !== 'sisi') {
+            var menuBlock = /function add\(\)\s*\{[\s\S]*?function init\(\)\s*\{([\s\S]*?)(?=\r?\n\s*if \(window\.appready\) init\(\);)/;
 
-        code = code.replace(menuBlock, function (block, initBody) {
-            if (source.id === 'xsena') {
-                return 'function init() { addFilter(); }';
+            if (!menuBlock.test(code) || code.indexOf(entryPoint) === -1) {
+                throw new Error('Изменилась структура плагина ' + source.name);
             }
 
-            return 'function init() {' + initBody.replace(/^\s*add\(\);/, '') + '}';
-        });
+            code = code.replace(menuBlock, function (block, initBody) {
+                if (source.id === 'xsena') {
+                    return 'function init() { addFilter(); }';
+                }
 
-        if (source.id === 'xsena') {
-            code = code
-                .replace(/lampac_sisiname/g, 'xsena_sisiname')
-                .replace(/sisi_add_param_ready/g, 'xsena_add_param_ready')
-                .replace(/component: 'sisi'/g, "component: 'xsena'")
-                .replace(/sisi_preview/g, 'xsena_preview')
-                .replace(/sisi_history/g, 'xsena_history');
+                return 'function init() {' + initBody.replace(/^\s*add\(\);/, '') + '}';
+            });
+
+            if (source.id === 'xsena') {
+                code = code
+                    .replace(/lampac_sisiname/g, 'xsena_sisiname')
+                    .replace(/sisi_add_param_ready/g, 'xsena_add_param_ready')
+                    .replace(/component: 'sisi'/g, "component: 'xsena'")
+                    .replace(/sisi_preview/g, 'xsena_preview')
+                    .replace(/sisi_history/g, 'xsena_history');
+            } else {
+                code = code.replace(/Клубничка/g, 'Дашенька');
+            }
         } else {
+            // Для SISI не трогаем init — структура другая
             code = code.replace(/Клубничка/g, 'Дашенька');
+        }
+
+        if (code.indexOf(entryPoint) === -1) {
+            throw new Error('Не найден startPlugin у ' + source.name);
         }
 
         return code.replace(entryPoint, function () {
