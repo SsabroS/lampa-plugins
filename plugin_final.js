@@ -395,7 +395,7 @@
             '  transform: scale(' + scale + ');',
             '  transform-origin: top left;',
             '}'
-        ].join('\\n');
+        ].join('\n');
     }
 
     function registerTileScaleSetting() {
