@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.24.0-floating-mediainfo';
+  var VERSION = '0.24.1-mediainfo-delay-setting';
   var QNAP_USER = 'SsabroS';
   // Один пункт в интерфейсе: сначала прямой LAN, внешний адрес — только резерв.
   var NAS = {
@@ -26,7 +26,9 @@
   var HIDDEN_FOLDERS_KEY = 'lan_media_hidden_folders';
   var MEDIA_INFO_HOST = 'http://192.168.1.62:8787';
   var MEDIA_INFO_KEY_STORAGE = 'lan_media_ffprobe_api_key';
+  var MEDIA_INFO_DELAY_KEY = 'lan_media_ffprobe_delay_seconds';
   var mediaInfoApiKey = '';
+  var mediaInfoDelay = 2;
 
   function storageGet(key, fallback) {
     try {
@@ -58,6 +60,8 @@
       qnapPassword = String(storageGet(PASSWORD_KEY, '') || '');
     }
     mediaInfoApiKey = String(storageGet(MEDIA_INFO_KEY_STORAGE, '') || '');
+    var savedDelay = parseInt(storageGet(MEDIA_INFO_DELAY_KEY, 2), 10);
+    mediaInfoDelay = [1, 2, 3, 4, 5, 7, 10].indexOf(savedDelay) >= 0 ? savedDelay : 2;
   }
 
   function persistPassword() {
@@ -870,7 +874,7 @@
             showMediaInfo(entry.name, ['Не удалось разобрать ответ MediaInfo: ' + e.message], true);
           }
         });
-      }, 2000);
+      }, mediaInfoDelay * 1000);
     }
 
     function updateHead() {
@@ -1143,6 +1147,31 @@
     });
   }
 
+  function editMediaInfoDelay(showMenu) {
+    var values = [1, 2, 3, 4, 5, 7, 10];
+    Lampa.Select.show({
+      title: 'Задержка появления MediaInfo',
+      items: values.map(function (seconds) {
+        return {
+          title: seconds + (seconds === 1 ? ' секунда' : seconds < 5 ? ' секунды' : ' секунд'),
+          selected: seconds === mediaInfoDelay,
+          delay: seconds
+        };
+      }),
+      onSelect: function (item) {
+        if (item && values.indexOf(item.delay) >= 0) {
+          mediaInfoDelay = item.delay;
+          storageSet(MEDIA_INFO_DELAY_KEY, mediaInfoDelay);
+          note('MediaInfo будет появляться через ' + mediaInfoDelay + ' сек.');
+        }
+        if (showMenu) showMenu();
+      },
+      onBack: function () {
+        if (showMenu) showMenu();
+      }
+    });
+  }
+
   function editMediaInfoKey(showMenu) {
     Lampa.Input.edit({
       title: 'Ключ MediaInfo API',
@@ -1203,6 +1232,7 @@
               }
             }
           },
+          { title: 'Задержка MediaInfo', subtitle: mediaInfoDelay + ' сек.', action: 'mediainfo_delay' },
           { title: 'Ключ MediaInfo API', subtitle: mediaInfoApiKey ? 'Ключ сохранён' : 'Не задан', action: 'mediainfo_key' },
           { title: 'Проверить MediaInfo', action: 'mediainfo_test' },
           { title: 'Управление скрытыми папками', action: 'hidden' }
@@ -1217,6 +1247,8 @@
               storageSet(PASSWORD_KEY, '');
             }
             show();
+          } else if (item.action === 'mediainfo_delay') {
+            editMediaInfoDelay(show);
           } else if (item.action === 'mediainfo_key') {
             editMediaInfoKey(show);
           } else if (item.action === 'mediainfo_test') {
