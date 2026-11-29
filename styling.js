@@ -19,18 +19,13 @@
     var icon = '<svg><use xlink:href="#sprite-settings"></use></svg>';
 
     if (!(Lampa.SettingsApi.getComponent && Lampa.SettingsApi.getComponent(root))) {
-        Lampa.SettingsApi.addComponent({
-            component: root,
-            name: 'Стилизация',
-            icon: icon,
-            after: 'interface'
-        });
+        Lampa.SettingsApi.addComponent({component:root, name:'Стилизация', icon:icon, after:'interface'});
     }
 
-    function openSettings(component) {
+    function openSettings(component, backTo) {
         Lampa.Settings.create(component, {
             onBack: function() {
-                Lampa.Settings.create(root);
+                Lampa.Settings.create(backTo || root);
             }
         });
     }
@@ -53,38 +48,35 @@
     ];
 
     plugins.forEach(function(plugin) {
-        var screen = plugin.native || ('bylampa_style_' + plugin.id + '_menu');
+        var screen = 'bylampa_style_' + plugin.id + '_menu';
+
         if (!(Lampa.SettingsApi.getComponent && Lampa.SettingsApi.getComponent(screen))) {
-            Lampa.SettingsApi.addComponent({
-                component: screen,
-                name: plugin.name,
-                icon: icon
-            });
+            Lampa.SettingsApi.addComponent({component:screen, name:plugin.name, icon:icon});
         }
 
-        // Parent level: each plugin is a navigable submenu, not a flat toggle.
         Lampa.SettingsApi.addParam({
-            component: root,
-            param: {name:'bylampa_style_open_' + plugin.id, type:'button'},
-            field: {name:'<div class="settings-folder" style="padding:0!important"><div style="font-size:1.15em">' + plugin.name + '</div><div style="opacity:.65;font-size:.9em">' + plugin.desc + '</div></div>'},
-            onChange: function() { openSettings(screen); }
+            component:root,
+            param:{name:'bylampa_style_open_' + plugin.id, type:'button'},
+            field:{name:'<div class="settings-folder" style="padding:0!important"><div style="font-size:1.15em">' + plugin.name + '</div><div style="opacity:.65;font-size:.9em">' + plugin.desc + '</div></div>'},
+            onChange:function() { openSettings(screen, root); }
         });
 
-        // Plugin enable toggle is placed inside its own submenu.
         Lampa.SettingsApi.addParam({
-            component: screen,
-            param: {name:'bylampa_style_' + plugin.id + '_enabled', type:'trigger', default:true},
-            field: {name:'Включить плагин', description:'Отключает только этот плагин'},
-            onChange: askRestart
+            component:screen,
+            param:{name:'bylampa_style_' + plugin.id + '_enabled', type:'trigger', default:true},
+            field:{name:'Включить плагин', description:'Отключает только этот плагин'},
+            onChange:askRestart
         });
-    });
 
-    // Jackett's original plugin settings are exposed from its styling submenu.
-    Lampa.SettingsApi.addParam({
-        component: 'bylampa_style_jackett_menu',
-        param: {name:'bylampa_style_jackett_open_native', type:'button'},
-        field: {name:'<div class="settings-folder" style="padding:0!important"><div style="font-size:1.1em">Дополнительные настройки Jackett</div></div>'},
-        onChange: function() { openSettings('jackett'); }
+        // Existing native plugin settings are opened from the plugin's own styling submenu.
+        if (plugin.native) {
+            Lampa.SettingsApi.addParam({
+                component:screen,
+                param:{name:'bylampa_style_' + plugin.id + '_open_native', type:'button'},
+                field:{name:'<div class="settings-folder" style="padding:0!important"><div style="font-size:1.1em">Настройки ' + plugin.name + '</div></div>'},
+                onChange:function() { openSettings(plugin.native, screen); }
+            });
+        }
     });
 })();
 
