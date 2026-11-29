@@ -17,6 +17,11 @@
             id: 'xsena',
             name: 'Xsena',
             url: 'https://e.xsena.red/'
+        },
+        {
+            id: 'sisi',
+            name: 'Sisi',
+            url: 'https://ab2024.ru/sisi.js'
         }
     ];
 
@@ -33,7 +38,7 @@
                 return 'function init() { addFilter(); }';
             }
 
-            return 'function init() {' + initBody.replace(/^\s*add\(\);/, '');
+            return 'function init() {' + initBody.replace(/^\s*add\(\);/, '') + '}';
         });
 
         if (source.id === 'xsena') {
@@ -269,7 +274,6 @@
     var opening = false;
 
     function dedupeTitles(items) {
-        // Группируем только обычные сайты (не Закладки/Историю)
         var regular = [];
         var special = [];
 
@@ -303,7 +307,6 @@
                     var newTitle = item.title + ' V' + (index + 1);
                     item.title = newTitle;
 
-                    // Переопределяем open — оригинальный title захвачен в замыкании
                     if (item.playlistUrl && item.adapter) {
                         item.open = function () {
                             Lampa.Activity.push({
@@ -319,17 +322,15 @@
             }
         });
 
-        // Сначала обычные сайты (с дедупликацией), потом специальные
         return result.concat(special);
     }
 
-    function openMenu() {
+    function openSourceMenu(source) {
         if (opening) return;
         opening = true;
 
-        Promise.all(sources.map(readSites)).then(function (groups) {
+        readSites(source).then(function (items) {
             opening = false;
-            var items = [].concat.apply([], groups);
 
             if (!items.length) {
                 Lampa.Noty.show('Список сайтов пуст');
@@ -339,11 +340,27 @@
             items = dedupeTitles(items);
 
             Lampa.Select.show({
-                title: 'Дашенька',
+                title: source.name,
                 items: groupSavedItems(items),
                 onSelect: function (item) { item.open(); },
-                onBack: function () { Lampa.Controller.toggle('menu'); }
+                onBack: function () { openMenu(); }
             });
+        });
+    }
+
+    function openMenu() {
+        var items = sources.map(function (source) {
+            return {
+                title: source.name,
+                open: function () { openSourceMenu(source); }
+            };
+        });
+
+        Lampa.Select.show({
+            title: 'Дашенька',
+            items: items,
+            onSelect: function (item) { item.open(); },
+            onBack: function () { Lampa.Controller.toggle('menu'); }
         });
     }
 
@@ -351,7 +368,6 @@
         var style = document.createElement('style');
         style.textContent = [
             '.ad-preroll { display: none !important; }',
-            /* 4 карточки в ряд */
             '.layer--grid .card,',
             '.items-cards .card,',
             '.category-full .card,',
@@ -366,7 +382,7 @@
         Lampa.Component.add(savedComponent, SavedView);
 
         Promise.all(sources.map(installSource)).then(function () {
-            Lampa.Menu.addButton('<span aria-hidden="true" style="color:#e53935;font-size:1.2em;">♥</span>', 'Дашенька', openMenu);
+            Lampa.Menu.addButton('<span aria-hidden="true" style="color:#e53935;font-size:1.8em;line-height:1;">♥</span>', 'Дашенька', openMenu);
         });
     }
 
