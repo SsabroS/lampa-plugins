@@ -17,49 +17,34 @@
             id: 'xsena',
             name: 'Xsena',
             url: 'https://e.xsena.red/'
-        },
-        {
-            id: 'sisi',
-            name: 'Sisi',
-            url: 'https://ab2024.ru/sisi.js'
         }
     ];
 
     function prepareScript(code, source) {
+        var menuBlock = /function add\(\)\s*\{[\s\S]*?function init\(\)\s*\{([\s\S]*?)(?=\r?\n\s*if \(window\.appready\) init\(\);)/;
         var entryPoint = 'function startPlugin() {';
 
-        if (source.id !== 'sisi') {
-            var menuBlock = /function add\(\)\s*\{[\s\S]*?function init\(\)\s*\{([\s\S]*?)(?=\r?\n\s*if \(window\.appready\) init\(\);)/;
-
-            if (!menuBlock.test(code) || code.indexOf(entryPoint) === -1) {
-                throw new Error('Изменилась структура плагина ' + source.name);
-            }
-
-            code = code.replace(menuBlock, function (block, initBody) {
-                if (source.id === 'xsena') {
-                    return 'function init() { addFilter(); }';
-                }
-
-                return 'function init() {' + initBody.replace(/^\s*add\(\);/, '') + '}';
-            });
-
-            if (source.id === 'xsena') {
-                code = code
-                    .replace(/lampac_sisiname/g, 'xsena_sisiname')
-                    .replace(/sisi_add_param_ready/g, 'xsena_add_param_ready')
-                    .replace(/component: 'sisi'/g, "component: 'xsena'")
-                    .replace(/sisi_preview/g, 'xsena_preview')
-                    .replace(/sisi_history/g, 'xsena_history');
-            } else {
-                code = code.replace(/Клубничка/g, 'Дашенька');
-            }
-        } else {
-            // Для SISI не трогаем init — структура другая
-            code = code.replace(/Клубничка/g, 'Дашенька');
+        if (!menuBlock.test(code) || code.indexOf(entryPoint) === -1) {
+            throw new Error('Изменилась структура плагина ' + source.name);
         }
 
-        if (code.indexOf(entryPoint) === -1) {
-            throw new Error('Не найден startPlugin у ' + source.name);
+        code = code.replace(menuBlock, function (block, initBody) {
+            if (source.id === 'xsena') {
+                return 'function init() { addFilter(); }';
+            }
+
+            return 'function init() {' + initBody.replace(/^\s*add\(\);/, '');
+        });
+
+        if (source.id === 'xsena') {
+            code = code
+                .replace(/lampac_sisiname/g, 'xsena_sisiname')
+                .replace(/sisi_add_param_ready/g, 'xsena_add_param_ready')
+                .replace(/component: 'sisi'/g, "component: 'xsena'")
+                .replace(/sisi_preview/g, 'xsena_preview')
+                .replace(/sisi_history/g, 'xsena_history');
+        } else {
+            code = code.replace(/Клубничка/g, 'Дашенька');
         }
 
         return code.replace(entryPoint, function () {
@@ -284,6 +269,7 @@
     var opening = false;
 
     function dedupeTitles(items) {
+        // Группируем только обычные сайты (не Закладки/Историю)
         var regular = [];
         var special = [];
 
@@ -317,6 +303,7 @@
                     var newTitle = item.title + ' V' + (index + 1);
                     item.title = newTitle;
 
+                    // Переопределяем open — оригинальный title захвачен в замыкании
                     if (item.playlistUrl && item.adapter) {
                         item.open = function () {
                             Lampa.Activity.push({
@@ -332,15 +319,17 @@
             }
         });
 
+        // Сначала обычные сайты (с дедупликацией), потом специальные
         return result.concat(special);
     }
 
-    function openSourceMenu(source) {
+    function openMenu() {
         if (opening) return;
         opening = true;
 
-        readSites(source).then(function (items) {
+        Promise.all(sources.map(readSites)).then(function (groups) {
             opening = false;
+            var items = [].concat.apply([], groups);
 
             if (!items.length) {
                 Lampa.Noty.show('Список сайтов пуст');
@@ -350,27 +339,11 @@
             items = dedupeTitles(items);
 
             Lampa.Select.show({
-                title: source.name,
+                title: 'Дашенька',
                 items: groupSavedItems(items),
                 onSelect: function (item) { item.open(); },
-                onBack: function () { openMenu(); }
+                onBack: function () { Lampa.Controller.toggle('menu'); }
             });
-        });
-    }
-
-    function openMenu() {
-        var items = sources.map(function (source) {
-            return {
-                title: source.name,
-                open: function () { openSourceMenu(source); }
-            };
-        });
-
-        Lampa.Select.show({
-            title: 'Дашенька',
-            items: items,
-            onSelect: function (item) { item.open(); },
-            onBack: function () { Lampa.Controller.toggle('menu'); }
         });
     }
 
@@ -378,6 +351,7 @@
         var style = document.createElement('style');
         style.textContent = [
             '.ad-preroll { display: none !important; }',
+            /* 4 карточки в ряд */
             '.layer--grid .card,',
             '.items-cards .card,',
             '.category-full .card,',
@@ -392,7 +366,7 @@
         Lampa.Component.add(savedComponent, SavedView);
 
         Promise.all(sources.map(installSource)).then(function () {
-            Lampa.Menu.addButton('<span aria-hidden="true" style="color:#e53935;font-size:1.8em;line-height:1;">♥</span>', 'Дашенька', openMenu);
+            Lampa.Menu.addButton('<span aria-hidden="true" style="color:#e53935;font-size:1.2em;">♥</span>', 'Дашенька', openMenu);
         });
     }
 
