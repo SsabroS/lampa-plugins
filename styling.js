@@ -350,13 +350,12 @@
   if(Lampa.Storage.field(ENABLE)===false){if(style&&style.parentNode)style.parentNode.removeChild(style);return;}
   var percent=getPercent();
   if(!style){style=document.createElement('style');style.id=STYLE_ID;document.head.appendChild(style);}
-  var excluded=':not(.lan-media-grid .card):not(.activity--dashenka_saved .card):not([class*="activity--sisi_"] .card)';
-  style.textContent=['.layer--grid .card'+excluded+',','.items-cards .card'+excluded+',','.category-full .card'+excluded+',','.scroll--mask .card'+excluded+' {','    zoom: '+percent/100+';','}'].join('\n');
+  style.textContent=['.layer--grid .card:not([class*="activity--sisi_"] .card):not(.activity--dashenka_saved .card):not(.lan-media-grid .card),','.items-cards .card:not([class*="activity--sisi_"] .card):not(.activity--dashenka_saved .card):not(.lan-media-grid .card),','.category-full .card:not([class*="activity--sisi_"] .card):not(.activity--dashenka_saved .card):not(.lan-media-grid .card),','.scroll--mask .card:not([class*="activity--sisi_"] .card):not(.activity--dashenka_saved .card):not(.lan-media-grid .card) {','    transform: scale('+percent/100+');','    transform-origin: top left;','}'].join('\\n');
  }
  window.ssabrosApplyCardScale=applyScale;
  function registerScaleParam(){
   if(!Lampa.SettingsApi)return;
-  Lampa.SettingsApi.addParam({component:'bylampa_card_scale_settings',param:{name:KEY,type:'select',default:'100',values:['25%','50%','75%','100%']},field:{name:'Масштаб постеров',description:'Размер карточек в процентах. Изменение применяется сразу.'},onChange:function(value){var percent=parseInt(value,10);if(percent===25||percent===50||percent===75||percent===100){if(Lampa.Storage.set)Lampa.Storage.set(KEY,String(percent));}applyScale();}});
+  Lampa.SettingsApi.addParam({component:'bylampa_card_scale_settings',param:{name:KEY,type:'select',default:'100',values:{'25':'Очень мелкие — 25%','50':'Мелкие — 50%','75':'Уменьшенные — 75%','100':'Оригинал — 100%'}},field:{name:'Масштаб постеров',description:'Размер карточек в процентах. Изменение применяется сразу.'},onChange:function(value){var percent=parseInt(value,10);if(percent===25||percent===50||percent===75||percent===100){if(Lampa.Storage.set)Lampa.Storage.set(KEY,String(percent));}applyScale();}});
  }
  registerScaleParam();
  if(window.appready)applyScale();else if(Lampa.Listener&&Lampa.Listener.follow)Lampa.Listener.follow('app',function(event){if(event.type==='ready')applyScale();});
