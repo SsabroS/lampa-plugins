@@ -395,9 +395,12 @@
  }
  function register(){
   if(!Lampa.SettingsApi)return;
+  if(Lampa.SettingsApi.addComponent&&!(Lampa.SettingsApi.getComponent&&Lampa.SettingsApi.getComponent(COMPONENT))){
+   Lampa.SettingsApi.addComponent({component:COMPONENT,name:'Настройка шапки',icon:'<svg><use xlink:href="#sprite-settings"></use></svg>',after:ROOT});
+  }
   Lampa.SettingsApi.addParam({component:ROOT,param:{name:ENABLE,type:'trigger',default:true},field:{name:'Фильтр шапки',description:'Включает управление видимостью элементов шапки'},onChange:apply});
   Lampa.SettingsApi.addParam({component:ROOT,param:{name:'bylampa_style_head_filter_folder',type:'button'},field:{name:'Настройка шапки',description:'Выбор элементов, которые отображаются в шапке'},onChange:function(){Lampa.Settings.create(COMPONENT,{onBack:function(){Lampa.Settings.create(ROOT);}});}});
-  Lampa.SettingsApi.addParam({component:COMPONENT,param:{type:'title'},field:{name:'Отображать в шапке'}});
+  Lampa.SettingsApi.addParam({component:COMPONENT,param:{name:'bylampa_style_head_filter_title',type:'title'},field:{name:'Отображать в шапке'}});
   Object.keys(items).forEach(function(key){
    Lampa.SettingsApi.addParam({component:COMPONENT,param:{name:PREFIX+key,type:'trigger',default:true},field:{name:items[key].name},onChange:apply});
   });
