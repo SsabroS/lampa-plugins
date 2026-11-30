@@ -142,7 +142,7 @@
         if (!item.playlistUrl) return '';
         var title = item.title.trim().toLowerCase();
         if (/\/(?:bookmarks?)(?:[/?#]|$)/i.test(item.playlistUrl) ||
-            /^( закладки|bookmarks?)$/.test(title)) return 'Закладки';
+            /^(закладки|bookmarks?)$/.test(title)) return 'Закладки';
         if (/\/history(?:[/?#]|$)/i.test(item.playlistUrl) ||
             /^(история(?: просмотров)?|history)$/.test(title)) return 'История';
         return '';
