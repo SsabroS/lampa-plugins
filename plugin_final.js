@@ -33,87 +33,6 @@
     } else { return 0; }
   }
 
-  var hostkey = 'http://si.skaz.tv'.replace('http://', '').replace('https://', '');
-
-  if (!window.rch_nws || !window.rch_nws[hostkey]) {
-    if (!window.rch_nws) window.rch_nws = {};
-    window.rch_nws[hostkey] = {
-      type: Lampa.Platform.is('android') ? 'apk' : Lampa.Platform.is('tizen') ? 'cors' : undefined,
-      startTypeInvoke: false, rchRegistry: false, apkVersion: getAndroidVersion()
-    };
-  }
-
-  window.rch_nws[hostkey].typeInvoke = function rchtypeInvoke(host, call) {
-    if (!window.rch_nws[hostkey].startTypeInvoke) {
-      window.rch_nws[hostkey].startTypeInvoke = true;
-      var check = function check(good) {
-        window.rch_nws[hostkey].type = Lampa.Platform.is('android') ? 'apk' : good ? 'cors' : 'web';
-        call();
-      };
-      if (Lampa.Platform.is('android') || Lampa.Platform.is('tizen')) check(true);
-      else {
-        var net = new Lampa.Reguest();
-        net.silent('http://si.skaz.tv'.indexOf(location.host) >= 0 ? 'https://github.com/' : host + '/cors/check', function() { check(true); }, function() { check(false); }, false, { dataType: 'text' });
-      }
-    } else call();
-  };
-
-  window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection) {
-    window.rch_nws[hostkey].typeInvoke('http://si.skaz.tv', function() {
-      client.invoke("RchRegistry", {
-        version: 154, host: location.host,
-        rchtype: Lampa.Platform.is('android') ? 'apk' : Lampa.Platform.is('tizen') ? 'cors' : (window.rch_nws[hostkey].type || 'web'),
-        apkVersion: window.rch_nws[hostkey].apkVersion, player: Lampa.Storage.field('player'),
-        account_email: Lampa.Storage.get('account_email', ''), unic_id: Lampa.Storage.get('lampac_unic_id', ''),
-        profile_id: Lampa.Storage.get('lampac_profile_id', ''), token: ''
-      });
-      if (client._shouldReconnect && window.rch_nws[hostkey].rchRegistry) { if (startConnection) startConnection(); return; }
-      window.rch_nws[hostkey].rchRegistry = true;
-      client.on('RchRegistry', function(clientIp) { if (startConnection) startConnection(); });
-      client.on("RchClient", function(rchId, url, data, headers, returnHeaders) {
-        var network = new Lampa.Reguest();
-        function sendResult(uri, html) {
-          $.ajax({ url: 'http://si.skaz.tv/rch/' + uri + '?id=' + rchId, type: 'POST', data: html, async: true, cache: false, contentType: false, processData: false, success: function(j) {}, error: function() { client.invoke("RchResult", rchId, ''); } });
-        }
-        function result(html) {
-          if (Lampa.Arrays.isObject(html) || Lampa.Arrays.isArray(html)) html = JSON.stringify(html);
-          if (typeof CompressionStream !== 'undefined' && html && html.length > 15000) {
-            var compressionStream = new CompressionStream('gzip'); var encoder = new TextEncoder();
-            var readable = new ReadableStream({ start: function(controller) { controller.enqueue(encoder.encode(html)); controller.close(); } });
-            var compressedStream = readable.pipeThrough(compressionStream);
-            new Response(compressedStream).arrayBuffer().then(function(compressedBuffer) {
-              var compressedArray = new Uint8Array(compressedBuffer);
-              if (compressedArray.length > html.length) sendResult('result', html);
-              else sendResult('gzresult', new Blob([compressedArray], { type: 'application/octet-stream' }));
-            }).catch(function() { sendResult('result', html); });
-          } else sendResult('result', html);
-        }
-        if (url == 'eval') { result(eval(data)); }
-        else if (url == 'evalrun') { eval(data); }
-        else if (url == 'ping') { result('pong'); }
-        else { network["native"](url, result, function(e) { result(''); }, data, { dataType: 'text', timeout: 1000 * 8, headers: headers, returnHeaders: returnHeaders }); }
-      });
-      client.on('Connected', function(connectionId) { window.rch_nws[hostkey].connectionId = connectionId; });
-    });
-  };
-
-  try { window.rch_nws[hostkey].typeInvoke('http://si.skaz.tv', function() {}); } catch(e) {}
-
-  function rchInvoke(json, call) {
-    if (window.nwsClient && window.nwsClient[hostkey] && window.nwsClient[hostkey]._shouldReconnect) { call(); return; }
-    if (!window.nwsClient) window.nwsClient = {};
-    if (window.nwsClient[hostkey] && window.nwsClient[hostkey].socket) window.nwsClient[hostkey].socket.close();
-    window.nwsClient[hostkey] = new NativeWsClient(json.nws, { autoReconnect: false });
-    window.nwsClient[hostkey].on('Connected', function(connectionId) { window.rch_nws[hostkey].Registry(window.nwsClient[hostkey], function() { call(); }); });
-    window.nwsClient[hostkey].connect();
-  }
-
-  function rchRun(json, call) {
-    if (typeof NativeWsClient == 'undefined') {
-      Lampa.Utils.putScript(["http://si.skaz.tv/js/nws-client-es5.js?v03022026"], function() {}, false, function() { rchInvoke(json, call); }, true);
-    } else rchInvoke(json, call);
-  }
-
   function qualityDefault(qualitys) {
     var preferably = Lampa.Storage.get('video_quality_default', '1080') + 'p'; var url;
     if (qualitys) { for (var q in qualitys) { if (q.indexOf(preferably) == 0) url = qualitys[q]; } if (!url) url = qualitys[Lampa.Arrays.getKeys(qualitys)[0]]; }
@@ -219,10 +138,10 @@
 
   function ApiHttp() {
     var _this = this; var network = new Lampa.Reguest();
-    this.menu = function(success, error) { if (menu) return success(menu); network.silent(this.account(Defined.localhost)+'&rchtype='+((window.rch_nws && window.rch_nws[hostkey] ? window.rch_nws[hostkey].type : window.rch && window.rch[hostkey] ? window.rch[hostkey].type : '') || ''), function(data) { if (data.channels) { menu = data.channels; success(menu); } else error(data.msg); }, error); };
-    this.view = function(params, success, error, waiting_rch) {
+    this.menu = function(success, error) { if (menu) return success(menu); network.silent(this.account(Defined.localhost), function(data) { if (data.channels) { menu = data.channels; success(menu); } else error(data.msg); }, error); };
+    this.view = function(params, success, error) {
       var u = Lampa.Utils.addUrlComponent(params.url, 'pg=' + (params.page || 1));
-      network.silent(this.account(u), function(json) { if (json.rch) { if (waiting_rch){ error(); return; } rchRun(json, function() { _this.view(params, success, error, true); }); } else if (json.accsdb) { error(); Lampa.Noty.show(json.denymsg || json.msg, {style: 'error', time: 8000}); } else if (json.list) { json.results = Utils.fixList(json.list); json.collection = true; json.total_pages = json.total_pages || 30; Utils.fixCards(json.results); delete json.list; success(json); } else error(); }, error);
+      network.silent(this.account(u), function(json) { if (json.accsdb) { error(); Lampa.Noty.show(json.denymsg || json.msg, {style: 'error', time: 8000}); } else if (json.list) { json.results = Utils.fixList(json.list); json.collection = true; json.total_pages = json.total_pages || 30; Utils.fixCards(json.results); delete json.list; success(json); } else error(); }, error);
     };
     this.bookmark = function(element, add, call) { var u = Defined.localhost + '/bookmark/' + (add ? 'add' : 'remove?id=' + element.bookmark.uid); network.silent(this.account(u), function(e) { call(true); }, function() { call(false); }, JSON.stringify(element), { headers: { 'Content-Type': 'application/json' } }); };
     this.history = function(element, call) { var u = Defined.localhost + '/history/remove?id=' + element.history_uid; network.silent(this.account(u), function(e) { call(true); }, function() { call(false); }); };
@@ -234,31 +153,53 @@
       if (email && u.indexOf('account_email=') === -1) u = Lampa.Utils.addUrlComponent(u, 'account_email=' + encodeURIComponent(email));
       if (uid && u.indexOf('uid=') === -1) u = Lampa.Utils.addUrlComponent(u, 'uid=' + encodeURIComponent(uid));
       var profile_id = Lampa.Storage.get('lampac_profile_id', ''); if (profile_id != '') u = Lampa.Utils.addUrlComponent(u, 'profile_id='+profile_id);
-      if (u.indexOf('nws_id=') === -1 && window.rch_nws && window.rch_nws[hostkey]) { var nws_id = window.rch_nws[hostkey].connectionId || Lampa.Storage.get('lampac_nws_id', ''); if (nws_id) u = Lampa.Utils.addUrlComponent(u, 'nws_id=' + encodeURIComponent(nws_id)); }
       return u;
     };
     this.playlist = function(add_url_query, oncomplite, error) {
       var load = function load() {
         var status = new Lampa.Status(menu.length);
-        status.onComplite = function(data) { var items = []; menu.forEach(function(m) { if (data[m.playlist_url] && data[m.playlist_url].results.length) items.push(data[m.playlist_url]); }); if (items.length) oncomplite(items); else error(); };
+        status.onComplite = function(data) {
+          var items = [];
+          menu.forEach(function(m) {
+            if (data[m.playlist_url] && data[m.playlist_url].results.length) items.push(data[m.playlist_url]);
+          });
+          if (items.length) oncomplite(items); else error();
+        };
         menu.forEach(function(m) {
-          function loadThis() {
-            var separator = m.playlist_url.indexOf('?') !== -1 ? '&' : '?';
-            network.silent(_this.account(m.playlist_url.replace(/[\?&]+$/, '') + separator + add_url_query.replace(/^[\?&]+/, '')), function(json) {
-              if (json.rch) { rchRun(json, function() { loadThis(); }); }
-              else if (json.accsdb) { status.error(); Lampa.Noty.show(json.denymsg || json.msg, {style: 'error', time: 8000}); }
-              else if (json.list) { json.title = Utils.sourceTitle(m.title); json.results = Utils.fixList(json.list); json.url = m.playlist_url; json.collection = true; json.line_type = 'none'; json.card_events = { onMenu: Utils.menu, onEnter: function(card, element) { Utils.hidePreview(); Utils.play(element); } }; Utils.fixCards(json.results); delete json.list; status.append(m.playlist_url, json); } else status.error();
-            }, status.error.bind(status));
-          }
-          loadThis();
+          var separator = m.playlist_url.indexOf('?') !== -1 ? '&' : '?';
+          var query = add_url_query.replace(/^[\\?&]+/, '');
+          network.silent(_this.account(m.playlist_url.replace(/[\\?&]+$/, '') + separator + query), function(json) {
+            if (json.accsdb) {
+              status.error();
+              Lampa.Noty.show(json.denymsg || json.msg, {style: 'error', time: 8000});
+            } else if (json.list) {
+              json.title = Utils.sourceTitle(m.title);
+              json.results = Utils.fixList(json.list);
+              json.url = m.playlist_url;
+              json.collection = true;
+              json.line_type = 'none';
+              json.card_events = {
+                onMenu: Utils.menu,
+                onEnter: function(card, element) { Utils.hidePreview(); Utils.play(element); }
+              };
+              Utils.fixCards(json.results);
+              delete json.list;
+              status.append(m.playlist_url, json);
+            } else status.error();
+          }, status.error.bind(status));
         });
       };
       if (menu) load(); else _this.menu(load, error);
     };
     this.main = function(params, oncomplite, error) { this.playlist('', oncomplite, error); };
     this.search = function(params, oncomplite, error) { this.playlist('?search=' + encodeURIComponent(params.query), oncomplite, error); };
-    this.qualitys = function(video_url, oncomplite, error, waiting_rch) {
-      network.silent(this.account(video_url + '&json=true'), function(json) { if (json.rch) { if (waiting_rch) { error(); return; } rchRun(json, function() { _this.qualitys(video_url, oncomplite, error, true); }); } else if (json.accsdb) { error(); Lampa.Noty.show(json.denymsg || json.msg, {style: 'error', time: 8000}); } else oncomplite(json); }, error);
+    this.qualitys = function(video_url, oncomplite, error) {
+      network.silent(this.account(video_url + '&json=true'), function(json) {
+        if (json.accsdb) {
+          error();
+          Lampa.Noty.show(json.denymsg || json.msg, {style: 'error', time: 8000});
+        } else oncomplite(json);
+      }, error);
     };
     this.clear = function() { network.clear(); };
   }
@@ -304,7 +245,7 @@
 
   var Search = {
     title: 'Клубничка',
-    search: function search(params, oncomplite) { network.silent('http://si.skaz.tv/rch/check/connected', function(json) { if (json.rch) { rchRun(json, function() { Api.search(params, oncomplite); }); } else { Api.search(params, oncomplite); } }, function() { oncomplite([]); }); },
+    search: function search(params, oncomplite) { Api.search(params, oncomplite); },
     onCancel: function onCancel() { Api.clear(); },
     params: { lazy: true, align_left: true, card_events: { onMenu: function onMenu() {} } },
     onMore: function onMore(params, close) { close(); var url = Lampa.Utils.addUrlComponent(params.data.url, 'search=' + encodeURIComponent(params.query)); Lampa.Activity.push({ url: url, title: 'Поиск - ' + params.query, component: 'sisi_view_' + Defined.use_api, page: 2 }); },
