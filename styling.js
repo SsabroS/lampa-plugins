@@ -59,8 +59,6 @@
     // Plugins with a simple on/off option stay directly in Styling.
     addPluginToggle('trailer_off', 'Trailer Off', 'Отключает автоматическое воспроизведение трейлеров');
     addPluginToggle('quality', 'Quality', 'Показывает информацию о качестве видео');
-    addPluginToggle('reload', 'Reload', 'Добавляет кнопку быстрого перезапуска Lampa');
-    addPluginToggle('speedtest', 'Speedtest', 'Проверка скорости соединения');
     addPluginToggle('tracks', 'Tracks', 'Оформление аудиодорожек и субтитров');
     addPluginToggle('torrents_style', 'Torrents Style', 'Изменяет оформление списка торрентов');
 
@@ -393,6 +391,13 @@
   // Head-filter settings are opened only as a submenu from Стилизация; do not register a standalone Settings component.
   api.addParam({component:COMPONENT,param:{name:ENABLE,type:'trigger',default:true},field:{name:'Включить фильтр шапки',description:'Разрешает скрывать отдельные элементы шапки'},onChange:function(value){setValue(ENABLE,value);}});
   api.addParam({component:COMPONENT,param:{name:'bylampa_style_head_filter_title',type:'title'},field:{name:'Отображать в шапке'}});
+  // Reload and Speedtest are header actions, so keep their switches inside this submenu.
+  ['reload','speedtest'].forEach(function(id){
+   var title=id==='reload'?'Reload':'Speedtest';
+   var description=id==='reload'?'Добавляет кнопку быстрого перезапуска Lampa':'Добавляет кнопку проверки скорости соединения';
+   var storageKey='bylampa_style_'+id+'_enabled';
+   api.addParam({component:COMPONENT,param:{name:storageKey,type:'trigger',default:true},field:{name:title,description:description},onChange:function(){if(window.confirm('Настройки стилизации изменены. Перезапустить Lampa сейчас?')){if(window.location&&typeof window.location.reload==='function')window.location.reload();}}});
+  });
   Object.keys(items).forEach(function(key){var storageKey=PREFIX+key;api.addParam({component:COMPONENT,param:{name:storageKey,type:'trigger',default:true},field:{name:items[key].name},onChange:function(value){setValue(storageKey,value);}});});
  }
  register();
