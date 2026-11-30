@@ -90,12 +90,18 @@
   function errorText(err, code) {
     if (!err) return code ? 'Ошибка запроса: ' + code : 'Неизвестная ошибка';
     var parts = [];
-    if (err.message) parts.push(err.message);
+    var message = typeof err === 'string' ? err : (err.message || '');
+    if (message) parts.push(message);
     if (err.status) parts.push('HTTP ' + err.status);
-    if (err.statusText) parts.push(err.statusText);
-    if (err.responseText) parts.push(String(err.responseText).slice(0, 160));
-    if (code) parts.push('код ' + code);
-    return parts.join(' | ') || String(err);
+    if (err.statusText && err.statusText !== message) parts.push(err.statusText);
+    var responseMessage = err.responseJSON && (err.responseJSON.message || err.responseJSON.error);
+    if (responseMessage) parts.push(String(responseMessage).slice(0, 180));
+    else if (err.responseText) {
+      var body = String(err.responseText).replace(/\s+/g, ' ').trim();
+      if (body && !/^<!doctype|^<html/i.test(body)) parts.push(body.slice(0, 180));
+    }
+    if (code && code !== message && code !== err.statusText) parts.push('код ' + code);
+    return parts.join(' | ') || 'Не удалось выполнить запрос';
   }
 
   function httpGet(nas, path, params, callback) {
@@ -648,7 +654,7 @@
       original_title: best.original_title || best.original_name || '',
       release_date: best.release_date || best.first_air_date || '',
       poster_path: best.poster_path || '',
-      vote_average: Number(best.vote_average) || 0,
+      tmdb_rating: Number(best.vote_average) || 0,
       kp_rating: Number(best.kp_rating || best.kinopoisk_rating) || 0,
       media_type: candidates[0].type,
       savedAt: Date.now()
@@ -743,13 +749,15 @@
       age.text(year);
     }
 
-    // Показываем именно рейтинг КП, если источник его вернул.
-    // TMDB vote_average не подменяет рейтинг Кинопоиска.
-    var vote = meta ? Number(meta.kp_rating || meta.kinopoisk_rating) || 0 : 0;
+    // Сначала рейтинг КП; TMDB показываем только с явной подписью источника.
+    var kpVote = meta ? Number(meta.kp_rating || meta.kinopoisk_rating) || 0 : 0;
+    var tmdbVote = meta ? Number(meta.tmdb_rating || meta.vote_average) || 0 : 0;
+    var ratingValue = kpVote > 0 ? kpVote : tmdbVote;
+    var ratingLabel = kpVote > 0 ? 'КП ' : 'TMDB ';
     var view = card.find('.card__view');
     card.find('.lan-media-vote').remove();
-    if (vote > 0) {
-      var rating = $('<div class="card__vote lan-media-vote"></div>').text('КП ' + vote.toFixed(1));
+    if (ratingValue > 0) {
+      var rating = $('<div class="card__vote lan-media-vote"></div>').text(ratingLabel + ratingValue.toFixed(1));
       view.append(rating);
     }
 
@@ -1081,17 +1089,16 @@
 
   function connect(nas) {
     function tryRoute(index, lastError) {
-      var route = nas.routes[index];
-      var target = {
-        title: nas.title,
-        host: route.host,
-        routeLabel: route.label
-      };
-
-      if (!route) {
+      var route = nas && Array.isArray(nas.routes) ? nas.routes[index] : null;
+      if (!route || !route.host) {
         note('QNAP TS-462: ' + (lastError ? lastError.message : 'нет доступного адреса'));
         return;
       }
+      var target = {
+        title: nas.title || 'QNAP TS-462',
+        host: route.host,
+        routeLabel: route.label || route.host
+      };
 
       currentNas = target;
       note('Подключаюсь к QNAP TS-462 через ' + route.label + '…');
