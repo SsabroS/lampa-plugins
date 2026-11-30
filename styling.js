@@ -382,13 +382,18 @@
   Object.keys(items).forEach(function(key){if(enabled()&&!visible(key))rules.push(items[key].selector+'{display:none!important;visibility:hidden!important;}');});
   style.textContent=rules.join('\n');
  }
- function setValue(key,value){if(Lampa.Storage.set)Lampa.Storage.set(key,value);apply();}
+ function normalizeToggle(value,key){
+  if(value===false||value===0||value==='false'||value==='0'||value==='no'||value==='Нет'||value==='нет')return false;
+  if(value===true||value===1||value==='true'||value==='1'||value==='yes'||value==='Да'||value==='да')return true;
+  return Lampa.Storage.field(key)!==false;
+ }
+ function setValue(key,value){if(Lampa.Storage.set)Lampa.Storage.set(key,normalizeToggle(value,key));apply();}
  function register(){
   var api=Lampa.SettingsApi;
   if(!(api.getComponent&&api.getComponent(COMPONENT)))api.addComponent({component:COMPONENT,name:'Настройка шапки',icon:'<svg><use xlink:href="#sprite-settings"></use></svg>'});
-  api.addParam({component:COMPONENT,param:{name:ENABLE,type:'trigger',default:true},field:{name:'Включить фильтр шапки',description:'Разрешает скрывать отдельные элементы шапки'},onChange:function(value){setValue(ENABLE,value!==false);}});
+  api.addParam({component:COMPONENT,param:{name:ENABLE,type:'trigger',default:true},field:{name:'Включить фильтр шапки',description:'Разрешает скрывать отдельные элементы шапки'},onChange:function(value){setValue(ENABLE,value);}});
   api.addParam({component:COMPONENT,param:{name:'bylampa_style_head_filter_title',type:'title'},field:{name:'Отображать в шапке'}});
-  Object.keys(items).forEach(function(key){var storageKey=PREFIX+key;api.addParam({component:COMPONENT,param:{name:storageKey,type:'trigger',default:true},field:{name:items[key].name},onChange:function(value){setValue(storageKey,value!==false);}});});
+  Object.keys(items).forEach(function(key){var storageKey=PREFIX+key;api.addParam({component:COMPONENT,param:{name:storageKey,type:'trigger',default:true},field:{name:items[key].name},onChange:function(value){setValue(storageKey,value);}});});
  }
  register();
  if(Lampa.Storage.listener&&Lampa.Storage.listener.follow)Lampa.Storage.listener.follow('change',function(event){if(event.name==='activity'||event.name===ENABLE||(event.name&&event.name.indexOf(PREFIX)===0)){if(event.name==='activity')setTimeout(apply,350);else apply();}});
