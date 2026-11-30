@@ -16,7 +16,12 @@
         {
             id: 'xsena',
             name: 'Xsena',
-            url: 'https://e.xsena.red/'
+            urls: [
+                'https://cf.xsena.red/',
+                'https://pl.xsena.red/',
+                'http://e.xsena.red/',
+                'http://nl.xsena.red/'
+            ]
         }
     ];
 
@@ -61,11 +66,29 @@
         });
     }
 
+    function fetchSource(source) {
+        var urls = source.urls || [source.url];
+        var index = 0;
+        var lastError;
+
+        function next() {
+            if (index >= urls.length) return Promise.reject(lastError || new Error('Нет доступных адресов'));
+            var url = urls[index++];
+
+            return fetch(url).then(function (response) {
+                if (!response.ok) throw new Error('HTTP ' + response.status + ' (' + url + ')');
+                return response.text();
+            }).catch(function (error) {
+                lastError = error;
+                return next();
+            });
+        }
+
+        return next();
+    }
+
     function installSource(source) {
-        return fetch(source.url).then(function (response) {
-            if (!response.ok) throw new Error('HTTP ' + response.status);
-            return response.text();
-        }).then(function (code) {
+        return fetchSource(source).then(function (code) {
             var prepared = prepareScript(code, source);
 
             return new Promise(function (resolve, reject) {
