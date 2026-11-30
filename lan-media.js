@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.24.2-settings-in-main-menu';
+  var VERSION = '0.24.1-mediainfo-delay-setting';
   var QNAP_USER = 'SsabroS';
   // Один пункт в интерфейсе: сначала прямой LAN, внешний адрес — только резерв.
   var NAS = {
@@ -344,11 +344,10 @@
     });
   }
 
-  function restoreHiddenFolders(onReturn) {
+  function restoreHiddenFolders() {
     var list = hiddenFolders();
     if (!list.length) {
       note('Скрытых папок нет');
-      if (onReturn) onReturn();
       return;
     }
 
@@ -370,13 +369,13 @@
           }));
           note('Папка восстановлена: ' + baseName(item.restorePath));
         }
-        if (onReturn) onReturn(); else Lampa.Controller.toggle('content');
+        Lampa.Controller.toggle('content');
       },
-      onBack: function () { if (onReturn) onReturn(); else Lampa.Controller.toggle('content'); }
+      onBack: function () { Lampa.Controller.toggle('content'); }
     });
   }
 
-  function baseName(path)
+  function baseName(path) {
     var clean = String(path || '').replace(/\/$/, '');
     return clean.slice(clean.lastIndexOf('/') + 1) || 'Public';
   }
@@ -1210,41 +1209,77 @@
     });
   }
 
-  function togglePasswordSaving() {
-    rememberPassword = !rememberPassword;
-    storageSet(REMEMBER_KEY, rememberPassword);
-    if (rememberPassword) {
-      var saved = persistPassword();
-      note(qnapPassword ? (saved ? 'Сохранение пароля включено' : 'Не удалось подтвердить сохранение пароля') : 'Сохранение включено: пароль запишется после следующего входа');
-    } else {
-      storageSet(PASSWORD_KEY, '');
-      note('Сохранение пароля выключено');
+  function additionalSettings() {
+    function show() {
+      Lampa.Select.show({
+        title: 'Дополнительные параметры',
+        items: [
+          {
+            title: 'Сохранять пароль',
+            checkbox: true,
+            checked: rememberPassword,
+            onCheck: function (item) {
+              rememberPassword = !!item.checked;
+              storageSet(REMEMBER_KEY, rememberPassword);
+              if (rememberPassword) {
+                var saved = persistPassword();
+                note(qnapPassword
+                  ? (saved ? 'Сохранение пароля включено' : 'Не удалось подтвердить сохранение пароля')
+                  : 'Сохранение включено: пароль запишется после следующего входа');
+              } else {
+                storageSet(PASSWORD_KEY, '');
+                note('Сохранение пароля выключено');
+              }
+            }
+          },
+          { title: 'Задержка MediaInfo', subtitle: mediaInfoDelay + ' сек.', action: 'mediainfo_delay' },
+          { title: 'Ключ MediaInfo API', subtitle: mediaInfoApiKey ? 'Ключ сохранён' : 'Не задан', action: 'mediainfo_key' },
+          { title: 'Проверить MediaInfo', action: 'mediainfo_test' },
+          { title: 'Управление скрытыми папками', action: 'hidden' }
+        ],
+        onSelect: function (item) {
+          if (item.action === 'remember') {
+            rememberPassword = !rememberPassword;
+            storageSet(REMEMBER_KEY, rememberPassword);
+            if (rememberPassword) {
+              if (qnapPassword) storageSet(PASSWORD_KEY, qnapPassword);
+            } else {
+              storageSet(PASSWORD_KEY, '');
+            }
+            show();
+          } else if (item.action === 'mediainfo_delay') {
+            editMediaInfoDelay(show);
+          } else if (item.action === 'mediainfo_key') {
+            editMediaInfoKey(show);
+          } else if (item.action === 'mediainfo_test') {
+            checkMediaInfo(show);
+          } else if (item.action === 'hidden') {
+            restoreHiddenFolders();
+          }
+        },
+        onBack: function () { Lampa.Controller.toggle('menu'); }
+      });
     }
-  }
-
-  function registerLanMediaSettings() {
-    var api = Lampa.SettingsApi;
-    if (!api || typeof api.addComponent !== 'function' || typeof api.addParam !== 'function' || window.__lan_media_settings_registered) return;
-    var component = 'lan_media_settings';
-    if (!(api.getComponent && api.getComponent(component))) {
-      api.addComponent({ component: component, name: 'LAN Media', icon: '<svg><use xlink:href="#sprite-settings"></use></svg>', after: 'interface' });
-    }
-    function addAction(name, title, description, callback) {
-      api.addParam({ component: component, param: { name: name, type: 'button' }, field: { name: title, description: description || '' }, onChange: callback });
-    }
-    addAction('lan_media_password_toggle', 'Сохранение пароля QNAP',
-      'Нажми, чтобы включить или выключить локальное сохранение пароля. Сейчас: ' + (rememberPassword ? 'включено' : 'выключено'), togglePasswordSaving);
-    addAction('lan_media_settings_delay', 'Задержка MediaInfo', 'Текущая задержка: ' + mediaInfoDelay + ' сек.', function () { editMediaInfoDelay(); });
-    addAction('lan_media_settings_key', 'Ключ MediaInfo API', mediaInfoApiKey ? 'Ключ сохранён — нажми, чтобы изменить' : 'Ключ не задан — нажми для ввода', function () { editMediaInfoKey(); });
-    addAction('lan_media_settings_test', 'Проверить MediaInfo', 'Проверить доступность сервиса MediaInfo', function () { checkMediaInfo(); });
-    addAction('lan_media_settings_hidden', 'Управление скрытыми папками', 'Восстановить скрытые папки LAN Media',
-      function () { restoreHiddenFolders(function () { Lampa.Settings.create(component); }); });
-    window.__lan_media_settings_registered = true;
+    show();
   }
 
   function mainMenu() {
     refreshSavedSettings();
-    connect(NAS);
+    Lampa.Select.show({
+      title: 'QNAP TS-462',
+      items: [
+        {
+          title: 'Открыть медиатеку',
+          action: function () { connect(NAS); }
+        },
+        {
+          title: 'Дополнительные параметры',
+          action: additionalSettings
+        }
+      ],
+      onSelect: function (item) { if (item && item.action) item.action(); },
+      onBack: function () { Lampa.Controller.toggle('menu'); }
+    });
   }
 
   function addButton(attempt) {
@@ -1265,7 +1300,6 @@
 
   function init() {
     refreshSavedSettings();
-    registerLanMediaSettings();
     if (Lampa.Storage && Lampa.Storage.listener && typeof Lampa.Storage.listener.follow === 'function' && !window.__lan_media_storage_listener) {
       Lampa.Storage.listener.follow('change', function (event) {
         if (!event) return;
