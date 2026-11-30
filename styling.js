@@ -370,7 +370,7 @@
  if(!window.Lampa||!Lampa.Storage||window.ssabrosHeadFilterIntegrated)return;
  window.ssabrosHeadFilterIntegrated=true;
  var ROOT='bylampa_styles',COMPONENT='bylampa_head_filter_settings';
- var ENABLE='bylampa_style_head_filter_enabled',PREFIX='bylampa_style_head_filter_show_';
+ var ENABLE='bylampa_style_head_filter_enabled',PREFIX='bylampa_style_head_filter_show_',STYLE_ID='ssabros-head-filter-style';
  var items={
   search:{name:'Поиск',selector:'.open--search'},
   settings:{name:'Настройки',selector:'.open--settings'},
@@ -388,21 +388,28 @@
  function enabled(){return Lampa.Storage.field(ENABLE)!==false;}
  function visible(key){return Lampa.Storage.field(PREFIX+key)!==false;}
  function apply(){
+  var style=document.getElementById(STYLE_ID);
+  if(!style){style=document.createElement('style');style.id=STYLE_ID;(document.head||document.documentElement).appendChild(style);}
+  var rules=[];
   Object.keys(items).forEach(function(key){
-   var show=!enabled()||visible(key);
-   try{if(show)$(items[key].selector).show();else $(items[key].selector).hide();}catch(e){}
+   if(enabled()&&!visible(key))rules.push(items[key].selector+'{display:none!important;visibility:hidden!important;}');
   });
+  style.textContent=rules.join('\n');
+ }
+ function setValue(key,value){
+  if(Lampa.Storage.set)Lampa.Storage.set(key,value);
+  apply();
  }
  function register(){
   if(!Lampa.SettingsApi)return;
-  if(Lampa.SettingsApi.addComponent&&!(Lampa.SettingsApi.getComponent&&Lampa.SettingsApi.getComponent(COMPONENT))){
-   Lampa.SettingsApi.addComponent({component:COMPONENT,name:'Настройка шапки',icon:'<svg><use xlink:href="#sprite-settings"></use></svg>',after:ROOT});
-  }
-  Lampa.SettingsApi.addParam({component:ROOT,param:{name:ENABLE,type:'trigger',default:true},field:{name:'Фильтр шапки',description:'Включает управление видимостью элементов шапки'},onChange:apply});
+  // Настройки шапки доступны только как вложенная страница внутри «Стилизация»,
+  // не регистрируем отдельный пункт в общем меню настроек.
+  Lampa.SettingsApi.addParam({component:ROOT,param:{name:ENABLE,type:'trigger',default:true},field:{name:'Фильтр шапки',description:'Включает управление видимостью элементов шапки'},onChange:function(value){setValue(ENABLE,value!==false);}});
   Lampa.SettingsApi.addParam({component:ROOT,param:{name:'bylampa_style_head_filter_folder',type:'button'},field:{name:'Настройка шапки',description:'Выбор элементов, которые отображаются в шапке'},onChange:function(){Lampa.Settings.create(COMPONENT,{onBack:function(){Lampa.Settings.create(ROOT);}});}});
   Lampa.SettingsApi.addParam({component:COMPONENT,param:{name:'bylampa_style_head_filter_title',type:'title'},field:{name:'Отображать в шапке'}});
   Object.keys(items).forEach(function(key){
-   Lampa.SettingsApi.addParam({component:COMPONENT,param:{name:PREFIX+key,type:'trigger',default:true},field:{name:items[key].name},onChange:apply});
+   var storageKey=PREFIX+key;
+   Lampa.SettingsApi.addParam({component:COMPONENT,param:{name:storageKey,type:'trigger',default:true},field:{name:items[key].name},onChange:function(value){setValue(storageKey,value!==false);}});
   });
  }
  register();
@@ -411,5 +418,6 @@
    if(event.name==='activity')setTimeout(apply,350);else apply();
   }
  });
+ if(Lampa.Listener&&Lampa.Listener.follow)Lampa.Listener.follow('activity',function(){setTimeout(apply,350);});
  if(window.appready)apply();else if(Lampa.Listener&&Lampa.Listener.follow)Lampa.Listener.follow('app',function(event){if(event.type==='ready')apply();});
 })();
