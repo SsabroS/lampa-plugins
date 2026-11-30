@@ -44,6 +44,7 @@
     addFolder('bylampa_nova_plus_settings', 'Nova Plus', 'Настройки плагина Nova Plus');
     addFolder('bylampa_ts_hider_settings', 'Скрытие экранок', 'Настройки фильтра экранного качества');
     addFolder('bylampa_card_scale_settings', 'Размер карточек', 'Настройка количества постеров в ряду');
+    addFolder('bylampa_head_filter_settings', 'Настройка шапки', 'Выбор элементов, отображаемых в шапке');
 
 
     function addPluginToggle(id, title, description) {
@@ -367,54 +368,30 @@
 /* ===== head_filter.js: интеграция в единый плагин Стилизация ===== */
 (function(){
  'use strict';
- if(!window.Lampa||!Lampa.Storage||window.ssabrosHeadFilterIntegrated)return;
+ if(!window.Lampa||!Lampa.Storage||!Lampa.SettingsApi||window.ssabrosHeadFilterIntegrated)return;
  window.ssabrosHeadFilterIntegrated=true;
- var ROOT='bylampa_styles';
+ var COMPONENT='bylampa_head_filter_settings';
  var ENABLE='bylampa_style_head_filter_enabled',PREFIX='bylampa_style_head_filter_show_',STYLE_ID='ssabros-head-filter-style';
- var items={
-  search:{name:'Поиск',selector:'.open--search'},
-  settings:{name:'Настройки',selector:'.open--settings'},
-  premium:{name:'Премиум',selector:'.open--premium'},
-  profile:{name:'Профиль',selector:'.open--profile'},
-  feed:{name:'Новости',selector:'.open--feed'},
-  notice:{name:'Уведомления',selector:'.notice--icon'},
-  broadcast:{name:'Вещание',selector:'.open--broadcast'},
-  fullscreen:{name:'Полноэкранный режим',selector:'.full-screen'},
-  reload:{name:'Обновление страницы',selector:'.m-reload-screen'},
-  blackfriday:{name:'Черная пятница',selector:'.black-friday__button'},
-  split:{name:'Разделитель',selector:'.head__split'},
-  time:{name:'Время',selector:'.head__time'}
- };
+ var items={search:{name:'Поиск',selector:'.open--search'},settings:{name:'Настройки',selector:'.open--settings'},premium:{name:'Премиум',selector:'.open--premium'},profile:{name:'Профиль',selector:'.open--profile'},feed:{name:'Новости',selector:'.open--feed'},notice:{name:'Уведомления',selector:'.notice--icon'},broadcast:{name:'Вещание',selector:'.open--broadcast'},fullscreen:{name:'Полноэкранный режим',selector:'.full-screen'},reload:{name:'Обновление страницы',selector:'.m-reload-screen'},blackfriday:{name:'Черная пятница',selector:'.black-friday__button'},split:{name:'Разделитель',selector:'.head__split'},time:{name:'Время',selector:'.head__time'}};
  function enabled(){return Lampa.Storage.field(ENABLE)!==false;}
  function visible(key){return Lampa.Storage.field(PREFIX+key)!==false;}
  function apply(){
   var style=document.getElementById(STYLE_ID);
   if(!style){style=document.createElement('style');style.id=STYLE_ID;(document.head||document.documentElement).appendChild(style);}
   var rules=[];
-  Object.keys(items).forEach(function(key){
-   if(enabled()&&!visible(key))rules.push(items[key].selector+'{display:none!important;visibility:hidden!important;}');
-  });
+  Object.keys(items).forEach(function(key){if(enabled()&&!visible(key))rules.push(items[key].selector+'{display:none!important;visibility:hidden!important;}');});
   style.textContent=rules.join('\n');
  }
- function setValue(key,value){
-  if(Lampa.Storage.set)Lampa.Storage.set(key,value);
-  apply();
- }
+ function setValue(key,value){if(Lampa.Storage.set)Lampa.Storage.set(key,value);apply();}
  function register(){
-  if(!Lampa.SettingsApi)return;
-  Lampa.SettingsApi.addParam({component:ROOT,param:{name:ENABLE,type:'trigger',default:true},field:{name:'Фильтр шапки',description:'Включает или выключает скрытие элементов шапки'},onChange:function(value){setValue(ENABLE,value!==false);}});
-  // Переключатели находятся прямо в «Стилизация». Не открываем незарегистрированный компонент.
-  Object.keys(items).forEach(function(key){
-   var storageKey=PREFIX+key;
-   Lampa.SettingsApi.addParam({component:ROOT,param:{name:storageKey,type:'trigger',default:true},field:{name:items[key].name},onChange:function(value){setValue(storageKey,value!==false);}});
-  });
+  var api=Lampa.SettingsApi;
+  if(!(api.getComponent&&api.getComponent(COMPONENT)))api.addComponent({component:COMPONENT,name:'Настройка шапки',icon:'<svg><use xlink:href="#sprite-settings"></use></svg>'});
+  api.addParam({component:COMPONENT,param:{name:ENABLE,type:'trigger',default:true},field:{name:'Включить фильтр шапки',description:'Разрешает скрывать отдельные элементы шапки'},onChange:function(value){setValue(ENABLE,value!==false);}});
+  api.addParam({component:COMPONENT,param:{name:'bylampa_style_head_filter_title',type:'title'},field:{name:'Отображать в шапке'}});
+  Object.keys(items).forEach(function(key){var storageKey=PREFIX+key;api.addParam({component:COMPONENT,param:{name:storageKey,type:'trigger',default:true},field:{name:items[key].name},onChange:function(value){setValue(storageKey,value!==false);}});});
  }
  register();
- if(Lampa.Storage.listener&&Lampa.Storage.listener.follow)Lampa.Storage.listener.follow('change',function(event){
-  if(event.name==='activity'||event.name===ENABLE||(event.name&&event.name.indexOf(PREFIX)===0)){
-   if(event.name==='activity')setTimeout(apply,350);else apply();
-  }
- });
+ if(Lampa.Storage.listener&&Lampa.Storage.listener.follow)Lampa.Storage.listener.follow('change',function(event){if(event.name==='activity'||event.name===ENABLE||(event.name&&event.name.indexOf(PREFIX)===0)){if(event.name==='activity')setTimeout(apply,350);else apply();}});
  if(Lampa.Listener&&Lampa.Listener.follow)Lampa.Listener.follow('activity',function(){setTimeout(apply,350);});
  if(window.appready)apply();else if(Lampa.Listener&&Lampa.Listener.follow)Lampa.Listener.follow('app',function(event){if(event.type==='ready')apply();});
 })();
