@@ -364,6 +364,8 @@
         return mode === 'zoom' || mode === 'transform' || mode === 'combined' ? mode : 'zoom';
     }
 
+    var tileScaleObserver = null;
+
     function applyTileScale() {
         var style = document.getElementById(tileScaleStyleId);
         var factor = getTileScalePercent() / 100;
@@ -385,27 +387,50 @@
             document.head.appendChild(style);
         }
 
-        // Повторяем контейнерные селекторы рабочего styling.js,
-        // но ограничиваем их активностями, которые открывает Дашенька.
-        // Это не затрагивает главную, каталоги и карточки других плагинов.
-        var dashenka = '[class*="activity--sisi_"]';
-        var saved = '.activity--dashenka_saved';
+        // Масштабируем только карточки, найденные внутри активностей Дашеньки.
+        // JS-разметка класса надёжнее сложного CSS :not() и не зависит
+        // от того, как Lampa перестраивает контейнеры сетки.
         style.textContent = [
-            dashenka + ' .layer--grid .card,',
-            dashenka + ' .items-cards .card,',
-            dashenka + ' .category-full .card,',
-            dashenka + ' .scroll--mask .card,',
-            dashenka + ' .card,',
-            saved + ' .layer--grid .card,',
-            saved + ' .items-cards .card,',
-            saved + ' .category-full .card,',
-            saved + ' .scroll--mask .card,',
-            saved + ' .card {',
-            '    zoom: ' + zoom + ';',
-            '    transform: scale(' + scale + ');',
-            '    transform-origin: top left;',
+            '.dashenka-plugin-card-scale-card {',
+            '    zoom: ' + zoom + ' !important;',
+            '    transform: scale(' + scale + ') !important;',
+            '    transform-origin: top left !important;',
             '}'
-        ].join('\n');
+        ].join('\\n');
+
+        function markCards() {
+            var activities = document.querySelectorAll('[class*="activity--sisi_"], .activity--dashenka_saved');
+            var cards = document.querySelectorAll('.dashenka-plugin-card-scale-card');
+
+            Array.prototype.forEach.call(cards, function (card) {
+                var inDashenka = false;
+                Array.prototype.forEach.call(activities, function (activity) {
+                    if (activity.contains(card)) inDashenka = true;
+                });
+                if (!inDashenka) card.classList.remove('dashenka-plugin-card-scale-card');
+            });
+
+            Array.prototype.forEach.call(activities, function (activity) {
+                var items = activity.querySelectorAll('.card');
+                Array.prototype.forEach.call(items, function (card) {
+                    card.classList.add('dashenka-plugin-card-scale-card');
+                });
+            });
+        }
+
+        markCards();
+
+        if (!tileScaleObserver && document.body) {
+            tileScaleObserver = new MutationObserver(function () {
+                markCards();
+            });
+            tileScaleObserver.observe(document.body, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['class']
+            });
+        }
     }
 
     function registerTileScaleSetting() {
