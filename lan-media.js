@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.24.3-ui-folder-grid-fix';
+  var VERSION = '0.24.4-ui-image-scale-150';
   var QNAP_USER = 'SsabroS';
   // Один пункт в интерфейсе: сначала прямой LAN, внешний адрес — только резерв.
   var NAS = {
@@ -783,7 +783,7 @@
       '.lan-media-grid .lan-media-folder{width:9.8%!important;flex:0 0 9.8%;padding-left:.3em;padding-right:.3em;margin-top:10vh}',
       '.lan-media-grid .lan-media-folder .card__view{padding-bottom:86%!important}',
       '.lan-media-grid .card__view{border-radius:.48em;overflow:hidden;background:#121c29;border:1px solid rgba(255,255,255,.08);transition:border-color .16s ease,box-shadow .16s ease}',
-      '.lan-media-grid .card__img{object-fit:cover}',
+      '.lan-media-grid .card__img{object-fit:cover;transform:scale(1.5);transform-origin:center}',
       '.lan-media-grid .card__title{font-size:.9em;line-height:1.2;max-height:2.4em;overflow:hidden}',
       '.lan-media-grid .card__age{font-size:.78em;opacity:.7}',
       '.lan-media-grid .card__vote{font-size:.78em}',
