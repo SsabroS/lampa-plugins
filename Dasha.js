@@ -388,7 +388,7 @@
         // Повторяем контейнерные селекторы рабочего styling.js,
         // но ограничиваем их активностями, которые открывает Дашенька.
         // Это не затрагивает главную, каталоги и карточки других плагинов.
-        var dashenka = '[class*="activity--sisi"]';
+        var dashenka = '[class*="activity--sisi_"]';
         var saved = '.activity--dashenka_saved';
         style.textContent = [
             dashenka + ' .layer--grid .card,',
