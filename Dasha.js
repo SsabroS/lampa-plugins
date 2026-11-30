@@ -346,28 +346,50 @@
         return result.concat(special);
     }
 
-    function openMenu() {
+    function showSourceMenu() {
+        Lampa.Select.show({
+            title: 'Дашенька',
+            items: [
+                {
+                    title: 'SKAZ',
+                    open: function () { openSource(sources[0]); }
+                },
+                {
+                    title: 'XSENA',
+                    open: function () { openSource(sources[1]); }
+                }
+            ],
+            onSelect: function (item) { item.open(); },
+            onBack: function () { Lampa.Controller.toggle('menu'); }
+        });
+    }
+
+    function openSource(source) {
         if (opening) return;
         opening = true;
 
-        Promise.all(sources.map(readSites)).then(function (groups) {
+        readSites(source).then(function (items) {
             opening = false;
-            var items = [].concat.apply([], groups);
 
             if (!items.length) {
                 Lampa.Noty.show('Список сайтов пуст');
+                showSourceMenu();
                 return;
             }
 
             items = dedupeTitles(items);
 
             Lampa.Select.show({
-                title: 'Дашенька',
+                title: source.id === 'skaz' ? 'Дашенька — SKAZ' : 'Дашенька — XSENA',
                 items: groupSavedItems(items),
                 onSelect: function (item) { item.open(); },
-                onBack: function () { Lampa.Controller.toggle('menu'); }
+                onBack: showSourceMenu
             });
         });
+    }
+
+    function openMenu() {
+        showSourceMenu();
     }
 
 
