@@ -396,7 +396,7 @@
             '    transform: scale(' + scale + ') !important;',
             '    transform-origin: top left !important;',
             '}'
-        ].join('\\n');
+        ].join('\n');
 
         function markCards() {
             var activities = document.querySelectorAll('[class*="activity--sisi_"], .activity--dashenka_saved');
