@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.24.1-mediainfo-delay-setting';
+  var VERSION = '0.25.0-settings-scale-mediainfo-layouts';
   var QNAP_USER = 'SsabroS';
   // Один пункт в интерфейсе: сначала прямой LAN, внешний адрес — только резерв.
   var NAS = {
@@ -27,8 +27,15 @@
   var MEDIA_INFO_HOST = 'http://192.168.1.62:8787';
   var MEDIA_INFO_KEY_STORAGE = 'lan_media_ffprobe_api_key';
   var MEDIA_INFO_DELAY_KEY = 'lan_media_ffprobe_delay_seconds';
+  var MEDIA_INFO_STYLE_KEY = 'lan_media_info_style';
+  var CARD_SCALE_KEY = 'lan_media_card_scale_percent';
+  var CARD_SCALE_MODE_KEY = 'lan_media_card_scale_mode';
+  var SETTINGS_COMPONENT = 'lan_media_settings';
   var mediaInfoApiKey = '';
   var mediaInfoDelay = 2;
+  var mediaInfoStyle = 'classic';
+  var cardScalePercent = 100;
+  var cardScaleMode = 'zoom';
 
   function storageGet(key, fallback) {
     try {
@@ -62,6 +69,12 @@
     mediaInfoApiKey = String(storageGet(MEDIA_INFO_KEY_STORAGE, '') || '');
     var savedDelay = parseInt(storageGet(MEDIA_INFO_DELAY_KEY, 2), 10);
     mediaInfoDelay = [1, 2, 3, 4, 5, 7, 10].indexOf(savedDelay) >= 0 ? savedDelay : 2;
+    var savedStyle = String(storageGet(MEDIA_INFO_STYLE_KEY, 'classic'));
+    mediaInfoStyle = ['classic', 'card', 'minimal'].indexOf(savedStyle) >= 0 ? savedStyle : 'classic';
+    var savedScale = parseInt(storageGet(CARD_SCALE_KEY, 100), 10);
+    cardScalePercent = [25, 50, 75, 100, 125, 150, 175, 200].indexOf(savedScale) >= 0 ? savedScale : 100;
+    var savedMode = String(storageGet(CARD_SCALE_MODE_KEY, 'zoom'));
+    cardScaleMode = ['zoom', 'transform', 'combined'].indexOf(savedMode) >= 0 ? savedMode : 'zoom';
   }
 
   function persistPassword() {
@@ -72,6 +85,38 @@
 
   function note(message) {
     Lampa.Noty.show(String(message), { time: 1000 });
+  }
+
+  function applyMediaInfoAppearance() {
+    var panel = document.querySelector('.lan-media-info');
+    if (!panel) return;
+    panel.classList.remove('lan-media-info--classic', 'lan-media-info--card', 'lan-media-info--minimal');
+    panel.classList.add('lan-media-info--' + mediaInfoStyle);
+  }
+
+  function applyLanMediaCardScale() {
+    var style = document.getElementById('lan-media-card-scale-style');
+    var factor = cardScalePercent / 100, zoom = factor, scale = 1;
+    if (cardScaleMode === 'transform') { zoom = 1; scale = factor; }
+    else if (cardScaleMode === 'combined') { zoom = Math.sqrt(factor); scale = Math.sqrt(factor); }
+    if (!style) { style = document.createElement('style'); style.id = 'lan-media-card-scale-style'; (document.head || document.documentElement).appendChild(style); }
+    style.textContent = '.lan-media-grid .lan-media-card{zoom:' + zoom + ';transform:scale(' + scale + ');transform-origin:top left;}';
+  }
+  function setMediaInfoDelay(value) {
+    var seconds = parseInt(value, 10); if ([1, 2, 3, 4, 5, 7, 10].indexOf(seconds) < 0) seconds = 2;
+    mediaInfoDelay = seconds; storageSet(MEDIA_INFO_DELAY_KEY, seconds);
+  }
+  function setMediaInfoStyle(value) {
+    mediaInfoStyle = ['classic', 'card', 'minimal'].indexOf(String(value)) >= 0 ? String(value) : 'classic';
+    storageSet(MEDIA_INFO_STYLE_KEY, mediaInfoStyle); applyMediaInfoAppearance();
+  }
+  function setCardScale(value) {
+    var percent = parseInt(value, 10); if ([25, 50, 75, 100, 125, 150, 175, 200].indexOf(percent) < 0) percent = 100;
+    cardScalePercent = percent; storageSet(CARD_SCALE_KEY, String(percent)); applyLanMediaCardScale();
+  }
+  function setCardScaleMode(value) {
+    cardScaleMode = ['zoom', 'transform', 'combined'].indexOf(String(value)) >= 0 ? String(value) : 'zoom';
+    storageSet(CARD_SCALE_MODE_KEY, cardScaleMode); applyLanMediaCardScale();
   }
 
   function getPassword() {
@@ -344,7 +389,7 @@
     });
   }
 
-  function restoreHiddenFolders() {
+  function restoreHiddenFolders(onReturn) {
     var list = hiddenFolders();
     if (!list.length) {
       note('Скрытых папок нет');
@@ -369,13 +414,13 @@
           }));
           note('Папка восстановлена: ' + baseName(item.restorePath));
         }
-        Lampa.Controller.toggle('content');
+        if (onReturn) onReturn(); else Lampa.Controller.toggle('content');
       },
-      onBack: function () { Lampa.Controller.toggle('content'); }
+      onBack: function () { if (onReturn) onReturn(); else Lampa.Controller.toggle('content'); }
     });
   }
 
-  function baseName(path) {
+  function baseName(path)
     var clean = String(path || '').replace(/\/$/, '');
     return clean.slice(clean.lastIndexOf('/') + 1) || 'Public';
   }
@@ -777,6 +822,15 @@
       '.lan-media-info__value{color:rgba(255,255,255,.94)}',
       '.lan-media-info__line:last-child{border-bottom:0}',
       '.lan-media-info--error .lan-media-info__value{color:#ffb5a8}',
+      '.lan-media-info--card{width:48%;max-width:56em;max-height:68%;padding:1.15em;border-color:rgba(155,102,255,.88);background:rgba(5,12,25,.97);box-shadow:0 .8em 2.6em rgba(0,0,0,.62),0 0 1.25em rgba(132,76,255,.22)}',
+      '.lan-media-info--card .lan-media-info__line{display:flex;flex-direction:column;gap:.22em;padding:.5em .7em;margin:.22em 0;border:1px solid rgba(76,165,255,.22);border-radius:.5em;background:rgba(20,43,76,.32)}',
+      '.lan-media-info--card .lan-media-info__label{font-size:.84em;letter-spacing:.02em}',
+      '.lan-media-info--card .lan-media-info__value{line-height:1.28}',
+      '.lan-media-info--minimal{top:auto;bottom:1.7em;left:3.5%;right:3.5%;width:93%;max-width:none;max-height:27%;padding:.55em .9em;border-color:rgba(255,199,112,.85);border-radius:1.2em;background:rgba(8,12,25,.94);box-shadow:0 .4em 1.8em rgba(0,0,0,.58),0 0 .9em rgba(255,186,95,.12);font-size:.78em;line-height:1.25}',
+      '.lan-media-info--minimal .lan-media-info__title{display:none}',
+      '.lan-media-info--minimal .lan-media-info__line{display:inline-flex;grid-template-columns:none;gap:.35em;align-items:center;padding:.15em .65em;margin:0 .25em .15em 0;border:0;border-right:1px solid rgba(255,255,255,.2);white-space:nowrap;overflow:hidden;max-width:31%;vertical-align:middle}',
+      '.lan-media-info--minimal .lan-media-info__label{color:#ffd18b;font-size:.92em}',
+      '.lan-media-info--minimal .lan-media-info__value{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '.lan-media-grid .card{box-sizing:border-box;border-radius:.65em;overflow:hidden}',
       '.lan-media-grid .lan-media-file.card--collection{width:12.5%!important;flex:0 0 12.5%;padding-left:.35em;padding-right:.35em}',
       '.lan-media-grid .lan-media-file.card--collection .card__view{padding-bottom:132%!important}',
@@ -826,9 +880,15 @@
     }
 
     function showMediaInfo(title, lines, isError) {
-      metaPanel.empty();
+      metaPanel.empty(); applyMediaInfoAppearance();
       metaPanel.append($('<div class="lan-media-info__title"></div>').text('ⓘ  МЕДИАИНФО  ·  ' + title));
-      (lines || []).forEach(function (line) {
+      var displayLines = lines || [];
+      if (mediaInfoStyle === 'minimal') {
+        var compact = [];
+        displayLines.forEach(function (line) { var text = String(line || ''); if (/^Видео:|^Аудио 1:|^Субтитры(?: 1)?:|^Файл:/.test(text)) compact.push(text); });
+        displayLines = compact.length ? compact : displayLines.slice(0, 3);
+      }
+      displayLines.forEach(function (line) {
         var text = String(line || '');
         var split = text.indexOf(':');
         var row = $('<div class="lan-media-info__line"></div>');
@@ -905,6 +965,7 @@
       });
 
       body.append(card);
+      applyLanMediaCardScale();
       return card;
     }
 
@@ -1147,32 +1208,7 @@
     });
   }
 
-  function editMediaInfoDelay(showMenu) {
-    var values = [1, 2, 3, 4, 5, 7, 10];
-    Lampa.Select.show({
-      title: 'Задержка появления MediaInfo',
-      items: values.map(function (seconds) {
-        return {
-          title: seconds + (seconds === 1 ? ' секунда' : seconds < 5 ? ' секунды' : ' секунд'),
-          selected: seconds === mediaInfoDelay,
-          delay: seconds
-        };
-      }),
-      onSelect: function (item) {
-        if (item && values.indexOf(item.delay) >= 0) {
-          mediaInfoDelay = item.delay;
-          storageSet(MEDIA_INFO_DELAY_KEY, mediaInfoDelay);
-          note('MediaInfo будет появляться через ' + mediaInfoDelay + ' сек.');
-        }
-        if (showMenu) showMenu();
-      },
-      onBack: function () {
-        if (showMenu) showMenu();
-      }
-    });
-  }
-
-  function editMediaInfoKey(showMenu) {
+remove delay menu  function editMediaInfoKey(showMenu) {
     Lampa.Input.edit({
       title: 'Ключ MediaInfo API',
       value: mediaInfoApiKey,
@@ -1188,99 +1224,43 @@
     });
   }
 
-  function checkMediaInfo(showMenu) {
-    if (!mediaInfoApiKey) {
-      note('Сначала укажи ключ MediaInfo API');
-      if (showMenu) showMenu();
-      return;
-    }
+  function checkMediaInfo() {
+    if (!mediaInfoApiKey) { note('Сначала укажи ключ MediaInfo API'); return; }
     mediaInfoGet('/health', { key: mediaInfoApiKey }, function (error, raw) {
-      if (error) {
-        note('MediaInfo: ' + error.message);
-      } else {
-        try {
-          var result = parseJson(raw);
-          note(result.ok ? 'MediaInfo работает: ' + result.ffprobe : 'MediaInfo вернул неожиданный ответ');
-        } catch (e) {
-          note('MediaInfo: некорректный ответ сервера');
-        }
-      }
-      if (showMenu) showMenu();
+      if (error) note('MediaInfo: ' + error.message);
+      else { try { var result = parseJson(raw); note(result.ok ? 'MediaInfo работает: ' + result.ffprobe : 'MediaInfo вернул неожиданный ответ'); }
+        catch (e) { note('MediaInfo: некорректный ответ сервера'); } }
     });
   }
 
-  function additionalSettings() {
-    function show() {
-      Lampa.Select.show({
-        title: 'Дополнительные параметры',
-        items: [
-          {
-            title: 'Сохранять пароль',
-            checkbox: true,
-            checked: rememberPassword,
-            onCheck: function (item) {
-              rememberPassword = !!item.checked;
-              storageSet(REMEMBER_KEY, rememberPassword);
-              if (rememberPassword) {
-                var saved = persistPassword();
-                note(qnapPassword
-                  ? (saved ? 'Сохранение пароля включено' : 'Не удалось подтвердить сохранение пароля')
-                  : 'Сохранение включено: пароль запишется после следующего входа');
-              } else {
-                storageSet(PASSWORD_KEY, '');
-                note('Сохранение пароля выключено');
-              }
-            }
-          },
-          { title: 'Задержка MediaInfo', subtitle: mediaInfoDelay + ' сек.', action: 'mediainfo_delay' },
-          { title: 'Ключ MediaInfo API', subtitle: mediaInfoApiKey ? 'Ключ сохранён' : 'Не задан', action: 'mediainfo_key' },
-          { title: 'Проверить MediaInfo', action: 'mediainfo_test' },
-          { title: 'Управление скрытыми папками', action: 'hidden' }
-        ],
-        onSelect: function (item) {
-          if (item.action === 'remember') {
-            rememberPassword = !rememberPassword;
-            storageSet(REMEMBER_KEY, rememberPassword);
-            if (rememberPassword) {
-              if (qnapPassword) storageSet(PASSWORD_KEY, qnapPassword);
-            } else {
-              storageSet(PASSWORD_KEY, '');
-            }
-            show();
-          } else if (item.action === 'mediainfo_delay') {
-            editMediaInfoDelay(show);
-          } else if (item.action === 'mediainfo_key') {
-            editMediaInfoKey(show);
-          } else if (item.action === 'mediainfo_test') {
-            checkMediaInfo(show);
-          } else if (item.action === 'hidden') {
-            restoreHiddenFolders();
-          }
-        },
-        onBack: function () { Lampa.Controller.toggle('menu'); }
-      });
+  function registerLanMediaSettings() {
+    var api = Lampa.SettingsApi;
+    if (!api || typeof api.addComponent !== 'function' || typeof api.addParam !== 'function' || window.__lan_media_settings_registered) return;
+    if (!(api.getComponent && api.getComponent(SETTINGS_COMPONENT))) api.addComponent({ component: SETTINGS_COMPONENT, name: 'LAN Media', icon: '<svg><use xlink:href="#sprite-settings"></use></svg>' });
+    window.__lan_media_settings_registered = true;
+    function addSelect(name, title, values, def, callback, description) {
+      api.addParam({ component: SETTINGS_COMPONENT, param: { name: name, type: 'select', values: values, default: def }, field: { name: title, description: description || '' }, onChange: callback });
     }
-    show();
+    addSelect(CARD_SCALE_MODE_KEY, 'Метод масштабирования плиток', { zoom:'Zoom — учитывает сетка', transform:'Transform — визуальный', combined:'Комбинированный' }, 'zoom',
+      function (value) { setCardScaleMode(value || storageGet(CARD_SCALE_MODE_KEY, 'zoom')); }, 'Масштабируется только LAN Media.');
+    addSelect(CARD_SCALE_KEY, 'Масштаб плиток LAN Media', { '25':'Очень мелкие — 25%','50':'Мелкие — 50%','75':'Уменьшенные — 75%','100':'Оригинал — 100%','125':'Увеличенные — 125%','150':'Крупные — 150%','175':'Очень крупные — 175%','200':'Максимальные — 200%' }, '100',
+      function (value) { setCardScale(value || storageGet(CARD_SCALE_KEY, 100)); }, 'Изолированный масштаб этого плагина (значения из styling.js).');
+    addSelect(MEDIA_INFO_STYLE_KEY, 'Оформление MediaInfo', { classic:'Вариант 1 — Neon классический', card:'Вариант 2 — Карточный расширенный', minimal:'Вариант 3 — Минималистичная полоса' }, 'classic',
+      function (value) { setMediaInfoStyle(value || storageGet(MEDIA_INFO_STYLE_KEY, 'classic')); }, 'Выбери оформление прямо на ТВ.');
+    addSelect(MEDIA_INFO_DELAY_KEY, 'Задержка появления MediaInfo', { '1':'1 секунда','2':'2 секунды','3':'3 секунды','4':'4 секунды','5':'5 секунд','7':'7 секунд','10':'10 секунд' }, '2',
+      function (value) { setMediaInfoDelay(value || storageGet(MEDIA_INFO_DELAY_KEY, 2)); }, 'Задержка после фокуса на видео.');
+    api.addParam({ component: SETTINGS_COMPONENT, param: { name: REMEMBER_KEY, type: 'trigger', default: false }, field: { name: 'Сохранять пароль QNAP', description: 'Пароль хранится локально в Lampa на этом устройстве.' }, onChange: function (value) {
+      rememberPassword = typeof value === 'boolean' ? value : storageGet(REMEMBER_KEY, false) === true;
+      storageSet(REMEMBER_KEY, rememberPassword);
+      if (rememberPassword) note(qnapPassword ? (persistPassword() ? 'Сохранение пароля включено' : 'Не удалось сохранить пароль') : 'Пароль сохранится после следующего входа');
+      else { storageSet(PASSWORD_KEY, ''); note('Сохранение пароля выключено'); }
+    }});
+    api.addParam({ component: SETTINGS_COMPONENT, param: { name: 'lan_media_edit_api_key', type: 'button' }, field: { name: 'Ключ MediaInfo API', description: 'Нажми, чтобы задать или изменить ключ' }, onChange: function () { editMediaInfoKey(); }});
+    api.addParam({ component: SETTINGS_COMPONENT, param: { name: 'lan_media_test_api', type: 'button' }, field: { name: 'Проверить MediaInfo' }, onChange: function () { checkMediaInfo(); }});
+    api.addParam({ component: SETTINGS_COMPONENT, param: { name: 'lan_media_manage_hidden', type: 'button' }, field: { name: 'Управление скрытыми папками' }, onChange: function () { restoreHiddenFolders(function () { Lampa.Settings.create(SETTINGS_COMPONENT); }); }});
   }
 
-  function mainMenu() {
-    refreshSavedSettings();
-    Lampa.Select.show({
-      title: 'QNAP TS-462',
-      items: [
-        {
-          title: 'Открыть медиатеку',
-          action: function () { connect(NAS); }
-        },
-        {
-          title: 'Дополнительные параметры',
-          action: additionalSettings
-        }
-      ],
-      onSelect: function (item) { if (item && item.action) item.action(); },
-      onBack: function () { Lampa.Controller.toggle('menu'); }
-    });
-  }
+  function mainMenu() { refreshSavedSettings(); connect(NAS); }
 
   function addButton(attempt) {
     attempt = attempt || 0;
@@ -1300,6 +1280,8 @@
 
   function init() {
     refreshSavedSettings();
+    registerLanMediaSettings();
+    applyLanMediaCardScale();
     if (Lampa.Storage && Lampa.Storage.listener && typeof Lampa.Storage.listener.follow === 'function' && !window.__lan_media_storage_listener) {
       Lampa.Storage.listener.follow('change', function (event) {
         if (!event) return;
