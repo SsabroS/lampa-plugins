@@ -390,7 +390,7 @@
  function setValue(key,value){if(Lampa.Storage.set)Lampa.Storage.set(key,normalizeToggle(value,key));apply();}
  function register(){
   var api=Lampa.SettingsApi;
-  if(!(api.getComponent&&api.getComponent(COMPONENT)))api.addComponent({component:COMPONENT,name:'Настройка шапки',icon:'<svg><use xlink:href="#sprite-settings"></use></svg>'});
+  // Head-filter settings are opened only as a submenu from Стилизация; do not register a standalone Settings component.
   api.addParam({component:COMPONENT,param:{name:ENABLE,type:'trigger',default:true},field:{name:'Включить фильтр шапки',description:'Разрешает скрывать отдельные элементы шапки'},onChange:function(value){setValue(ENABLE,value);}});
   api.addParam({component:COMPONENT,param:{name:'bylampa_style_head_filter_title',type:'title'},field:{name:'Отображать в шапке'}});
   Object.keys(items).forEach(function(key){var storageKey=PREFIX+key;api.addParam({component:COMPONENT,param:{name:storageKey,type:'trigger',default:true},field:{name:items[key].name},onChange:function(value){setValue(storageKey,value);}});});
