@@ -7,89 +7,49 @@
     var adapters = {};
     window.dashenkaUnifiedAdapters = adapters;
 
-    var sources = [
-        {
-            id: 'skaz',
-            name: 'Skaz',
-            url: 'https://cdn.jsdelivr.net/gh/SsabroS/lampa-plugins@149884ac17a7d9886cc3ef8a9340d5f0b4b768f5/plugin_final.js'
-        },
-        {
-            id: 'xsena',
-            name: 'Xsena',
-            urls: [
-                'https://cf.xsena.red/',
-                'https://pl.xsena.red/',
-                'http://e.xsena.red/',
-                'http://nl.xsena.red/'
-            ]
-        }
-    ];
+    var source = {
+        id: 'skaz',
+        name: 'Skaz',
+        url: 'https://cdn.jsdelivr.net/gh/SsabroS/lampa-plugins@149884ac17a7d9886cc3ef8a9340d5f0b4b768f5/plugin_final.js'
+    };
 
-    function prepareScript(code, source) {
+    function prepareScript(code) {
         var menuBlock = /function add\(\)\s*\{[\s\S]*?function init\(\)\s*\{([\s\S]*?)(?=\r?\n\s*if \(window\.appready\) init\(\);)/;
         var entryPoint = 'function startPlugin() {';
 
         if (!menuBlock.test(code) || code.indexOf(entryPoint) === -1) {
-            throw new Error('Изменилась структура плагина ' + source.name);
+            throw new Error('Не удалось распознать структуру SKAZ');
         }
 
         code = code.replace(menuBlock, function (block, initBody) {
-            if (source.id === 'xsena') {
-                return 'function init() { addFilter(); }';
-            }
-
             return 'function init() {' + initBody.replace(/^\s*add\(\);/, '');
         });
 
-        if (source.id === 'xsena') {
-            code = code
-                .replace(/lampac_sisiname/g, 'xsena_sisiname')
-                .replace(/sisi_add_param_ready/g, 'xsena_add_param_ready')
-                .replace(/component: 'sisi'/g, "component: 'xsena'")
-                .replace(/sisi_preview/g, 'xsena_preview')
-                .replace(/sisi_history/g, 'xsena_history');
-        } else {
-            code = code.replace(/Клубничка/g, 'Дашенька');
-        }
+        code = code.replace(/Клубничка/g, 'Дашенька');
 
         return code.replace(entryPoint, function () {
             return entryPoint +
-                '\nwindow.dashenkaUnifiedAdapters[' + JSON.stringify(source.id) + '] = {' +
+                '\nwindow.dashenkaUnifiedAdapters["skaz"] = {' +
                 'menu: function (ok, fail) { Api.menu(ok, fail); },' +
                 'key: Defined.use_api,' +
                 'view: function (object, ok, fail) { Api.view(object, ok, fail); },' +
                 'play: function (element) { Utils.hidePreview(); Utils.play(element); },' +
                 'cardMenu: Utils.menu,' +
                 'format: Utils.sourceTitle' +
-                (source.id === 'xsena' ? ', showError: modal' : '') +
                 '};';
         });
     }
 
-    function fetchSource(source) {
-        var urls = source.urls || [source.url];
-        var index = 0;
-        var lastError;
-
-        function next() {
-            if (index >= urls.length) return Promise.reject(lastError || new Error('Нет доступных адресов'));
-            var url = urls[index++];
-
-            return fetch(url).then(function (response) {
-                if (!response.ok) throw new Error('HTTP ' + response.status + ' (' + url + ')');
-                return response.text();
-            }).catch(function (error) {
-                lastError = error;
-                return next();
-            });
-        }
-
-        return next();
+    function fetchSource() {
+        return fetch(source.url).then(function (response) {
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            return response.text();
+        });
     }
 
-    function installSource(source) {
-        return fetchSource(source).then(function (code) {
-            var prepared = prepareScript(code, source);
+    function installSource() {
+        return fetchSource().then(function (code) {
+            var prepared = prepareScript(code);
 
             return new Promise(function (resolve, reject) {
                 var url = URL.createObjectURL(new Blob([prepared], {
@@ -106,15 +66,13 @@
 
                 script.src = url;
                 script.onload = function () {
-                    finish(adapters[source.id] ? null : new Error('Источник не зарегистрирован'));
+                    finish(adapters.skaz ? null : new Error('SKAZ адаптер не зарегистрирован'));
                 };
                 script.onerror = function () {
-                    finish(new Error('Не удалось запустить скрипт'));
+                    finish(new Error('Не удалось запустить скрипт SKAZ'));
                 };
                 document.head.appendChild(script);
             });
-        }).catch(function (error) {
-            console.error('Дашенька: ' + source.name, error);
         });
     }
 
@@ -126,13 +84,9 @@
                 resolve([{
                     title: source.name + ' — сведения о доступе',
                     open: function () {
-                        if (adapter && adapter.showError && typeof message === 'string') {
-                            adapter.showError(message);
-                        } else {
-                            Lampa.Noty.show(
-                                typeof message === 'string' ? message : 'Источник недоступен'
-                            );
-                        }
+                        Lampa.Noty.show(
+                            typeof message === 'string' ? message : 'Источник недоступен'
+                        );
                     }
                 }]);
             }
@@ -346,69 +300,13 @@
         return result.concat(special);
     }
 
-    var bylampaServers = [
-        ['BYLAMPA 1', 'http://89.110.97.220:10254/sisi.js'],
-        ['BYLAMPA 2', 'https://lam.maxvol.pro/sisi.js'],
-        ['BYLAMPA 3', 'https://ab2024.ru/sisi.js'],
-        ['BYLAMPA 4', 'http://91.184.245.56:9215/sisi.js'],
-        ['BYLAMPA 5', 'http://139.28.220.127:9118/sisi.js'],
-        ['BYLAMPA 6', 'http://144.124.225.106:11310/sisi.js'],
-        ['BYLAMPA 7', 'http://185.121.235.124:11176/sisi.js'],
-        ['BYLAMPA 8', 'http://83.217.212.10:12128/sisi.js'],
-        ['BYLAMPA 9', 'http://109.172.86.65:9118/sisi.js'],
-        ['BYLAMPA 10', 'http://89.110.96.207:9118/sisi.js'],
-        ['BYLAMPA 11', 'http://178.20.43.183:9118/sisi.js'],
-        ['BYLAMPA 12', 'http://109.172.87.190:9118/sisi.js'],
-        ['BYLAMPA 13', 'http://83.217.214.64:9118/sisi.js'],
-        ['BYLAMPA 14', 'http://185.87.48.42:8095/random_sisi']
-    ];
-
-    function openBylampaServer(server, index) {
-        var source = {
-            id: 'bylampa' + index,
-            name: server[0],
-            url: server[1]
-        };
-
-        Lampa.Noty.show('Подключаю ' + source.name + '...');
-        installSource(source).then(function () {
-            openSource(source);
-        });
-    }
-
-    function openBylampa() {
-        Lampa.Select.show({
-            title: 'Дашенька — BYLAMPA',
-            items: bylampaServers.map(function (server, index) {
-                return {
-                    title: server[0],
-                    open: function () {
-                        openBylampaServer(server, index);
-                    }
-                };
-            }),
-            onSelect: function (item) { item.open(); },
-            onBack: showSourceMenu
-        });
-    }
-
     function showSourceMenu() {
         Lampa.Select.show({
             title: 'Дашенька',
-            items: [
-                {
-                    title: 'SKAZ',
-                    open: function () { openSource(sources[0]); }
-                },
-                {
-                    title: 'XSENA',
-                    open: function () { openSource(sources[1]); }
-                },
-                {
-                    title: 'BYLAMPA',
-                    open: openBylampa
-                }
-            ],
+            items: [{
+                title: 'SKAZ',
+                open: function () { openSource(source); }
+            }],
             onSelect: function (item) { item.open(); },
             onBack: function () { Lampa.Controller.toggle('menu'); }
         });
@@ -444,17 +342,18 @@
 
 
     function start() {
-        var style = document.createElement('style');
-        style.textContent = [
-            '.ad-preroll { display: none !important; }'
-        ].join('\n');
-        document.head.appendChild(style);
+        installSource().then(function () {
+            Lampa.Menu.addButton(
+                '<span aria-hidden="true" style="display:inline-block;color:#ff1744;font-size:2.5em;font-weight:700;line-height:0.8;text-shadow:0 0 5px rgba(255,23,68,.35);">♥</span>',
+                'Дашенька',
+                openMenu
+            );
+        }).catch(function (error) {
+            console.error('Дашенька: SKAZ', error);
+            Lampa.Noty.show('SKAZ не загрузился: ' + (error.message || error));
+        });
 
         Lampa.Component.add(savedComponent, SavedView);
-
-        Promise.all(sources.map(installSource)).then(function () {
-            Lampa.Menu.addButton('<span aria-hidden="true" style="display:inline-block;color:#ff1744;font-size:2.5em;font-weight:700;line-height:0.8;text-shadow:0 0 5px rgba(255,23,68,.35);">♥</span>', 'Дашенька', openMenu);
-        });
     }
 
     if (window.appready) {
