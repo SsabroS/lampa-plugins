@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.24.1-mediainfo-delay-setting';
+  var VERSION = '0.24.2-css-interface-experiment';
   var QNAP_USER = 'SsabroS';
   // Один пункт в интерфейсе: сначала прямой LAN, внешний адрес — только резерв.
   var NAS = {
