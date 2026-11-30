@@ -342,13 +342,15 @@
 
 
     function start() {
-        installSource().then(function () {
-            Lampa.Menu.addButton(
-                '<span aria-hidden="true" style="display:inline-block;color:#ff1744;font-size:2.5em;font-weight:700;line-height:0.8;text-shadow:0 0 5px rgba(255,23,68,.35);">♥</span>',
-                'Дашенька',
-                openMenu
-            );
-        }).catch(function (error) {
+        // Кнопка Дашеньки добавляется независимо от успешной загрузки SKAZ,
+        // чтобы ошибка источника не скрывала название и сердечко в меню.
+        Lampa.Menu.addButton(
+            '<span aria-hidden="true" style="display:inline-block;color:#ff1744;font-size:2.5em;font-weight:700;line-height:0.8;text-shadow:0 0 5px rgba(255,23,68,.35);">♥</span>',
+            'Дашенька',
+            openMenu
+        );
+
+        installSource().catch(function (error) {
             console.error('Дашенька: SKAZ', error);
             Lampa.Noty.show('SKAZ не загрузился: ' + (error.message || error));
         });
