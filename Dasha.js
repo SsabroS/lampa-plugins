@@ -346,49 +346,49 @@
         return result.concat(special);
     }
 
+    var bylampaServers = [
+        ['BYLAMPA 1', 'http://89.110.97.220:10254/sisi.js'],
+        ['BYLAMPA 2', 'https://lam.maxvol.pro/sisi.js'],
+        ['BYLAMPA 3', 'https://ab2024.ru/sisi.js'],
+        ['BYLAMPA 4', 'http://91.184.245.56:9215/sisi.js'],
+        ['BYLAMPA 5', 'http://139.28.220.127:9118/sisi.js'],
+        ['BYLAMPA 6', 'http://144.124.225.106:11310/sisi.js'],
+        ['BYLAMPA 7', 'http://185.121.235.124:11176/sisi.js'],
+        ['BYLAMPA 8', 'http://83.217.212.10:12128/sisi.js'],
+        ['BYLAMPA 9', 'http://109.172.86.65:9118/sisi.js'],
+        ['BYLAMPA 10', 'http://89.110.96.207:9118/sisi.js'],
+        ['BYLAMPA 11', 'http://178.20.43.183:9118/sisi.js'],
+        ['BYLAMPA 12', 'http://109.172.87.190:9118/sisi.js'],
+        ['BYLAMPA 13', 'http://83.217.214.64:9118/sisi.js'],
+        ['BYLAMPA 14', 'http://185.87.48.42:8095/random_sisi']
+    ];
+
+    function openBylampaServer(server, index) {
+        var source = {
+            id: 'bylampa' + index,
+            name: server[0],
+            url: server[1]
+        };
+
+        Lampa.Noty.show('Подключаю ' + source.name + '...');
+        installSource(source).then(function () {
+            openSource(source);
+        });
+    }
+
     function openBylampa() {
-        if (window.dashenkaBylampaLoading || window.dashenkaBylampaLoaded) {
-            Lampa.Noty.show('BYLAMPA уже запущен');
-            return;
-        }
-
-        window.dashenkaBylampaLoading = true;
-        Lampa.Noty.show('Загрузка BYLAMPA...');
-
-        fetch('https://bylampa.github.io/sisi.js').then(function (response) {
-            if (!response.ok) throw new Error('HTTP ' + response.status);
-            return response.text();
-        }).then(function (code) {
-            return new Promise(function (resolve, reject) {
-                var url = URL.createObjectURL(new Blob([code], {
-                    type: 'application/javascript'
-                }));
-                var script = document.createElement('script');
-
-                function finish(error) {
-                    URL.revokeObjectURL(url);
-                    if (script.parentNode) script.parentNode.removeChild(script);
-                    if (error) reject(error);
-                    else resolve();
-                }
-
-                script.src = url;
-                script.onload = function () {
-                    window.dashenkaBylampaLoaded = true;
-                    finish();
+        Lampa.Select.show({
+            title: 'Дашенька — BYLAMPA',
+            items: bylampaServers.map(function (server, index) {
+                return {
+                    title: server[0],
+                    open: function () {
+                        openBylampaServer(server, index);
+                    }
                 };
-                script.onerror = function () {
-                    finish(new Error('Не удалось выполнить скрипт BYLAMPA'));
-                };
-                document.head.appendChild(script);
-            });
-        }).catch(function (error) {
-            console.error('Дашенька: BYLAMPA', error);
-            Lampa.Noty.show('BYLAMPA: ошибка загрузки');
-        }).then(function () {
-            window.dashenkaBylampaLoading = false;
-        }, function () {
-            window.dashenkaBylampaLoading = false;
+            }),
+            onSelect: function (item) { item.open(); },
+            onBack: showSourceMenu
         });
     }
 
@@ -430,7 +430,7 @@
             items = dedupeTitles(items);
 
             Lampa.Select.show({
-                title: source.id === 'skaz' ? 'Дашенька — SKAZ' : 'Дашенька — XSENA',
+                title: 'Дашенька — ' + source.name,
                 items: groupSavedItems(items),
                 onSelect: function (item) { item.open(); },
                 onBack: showSourceMenu
