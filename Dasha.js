@@ -10,7 +10,7 @@
     var source = {
         id: 'skaz',
         name: 'Skaz',
-        url: 'https://cdn.jsdelivr.net/gh/SsabroS/lampa-plugins@149884ac17a7d9886cc3ef8a9340d5f0b4b768f5/plugin_final.js'
+        url: 'https://cdn.jsdelivr.net/gh/SsabroS/lampa-plugins@04cfa79b4a8cf7b4e70bfdc74eab44742bc3878a/plugin_final.js'
     };
 
     function prepareScript(code) {
