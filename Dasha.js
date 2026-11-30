@@ -346,6 +346,52 @@
         return result.concat(special);
     }
 
+    function openBylampa() {
+        if (window.dashenkaBylampaLoading || window.dashenkaBylampaLoaded) {
+            Lampa.Noty.show('BYLAMPA уже запущен');
+            return;
+        }
+
+        window.dashenkaBylampaLoading = true;
+        Lampa.Noty.show('Загрузка BYLAMPA...');
+
+        fetch('https://bylampa.github.io/sisi.js').then(function (response) {
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            return response.text();
+        }).then(function (code) {
+            return new Promise(function (resolve, reject) {
+                var url = URL.createObjectURL(new Blob([code], {
+                    type: 'application/javascript'
+                }));
+                var script = document.createElement('script');
+
+                function finish(error) {
+                    URL.revokeObjectURL(url);
+                    if (script.parentNode) script.parentNode.removeChild(script);
+                    if (error) reject(error);
+                    else resolve();
+                }
+
+                script.src = url;
+                script.onload = function () {
+                    window.dashenkaBylampaLoaded = true;
+                    finish();
+                };
+                script.onerror = function () {
+                    finish(new Error('Не удалось выполнить скрипт BYLAMPA'));
+                };
+                document.head.appendChild(script);
+            });
+        }).catch(function (error) {
+            console.error('Дашенька: BYLAMPA', error);
+            Lampa.Noty.show('BYLAMPA: ошибка загрузки');
+        }).then(function () {
+            window.dashenkaBylampaLoading = false;
+        }, function () {
+            window.dashenkaBylampaLoading = false;
+        });
+    }
+
     function showSourceMenu() {
         Lampa.Select.show({
             title: 'Дашенька',
@@ -357,6 +403,10 @@
                 {
                     title: 'XSENA',
                     open: function () { openSource(sources[1]); }
+                },
+                {
+                    title: 'BYLAMPA',
+                    open: openBylampa
                 }
             ],
             onSelect: function (item) { item.open(); },
