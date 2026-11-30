@@ -348,149 +348,73 @@
     }
 
 
-    // Масштабирование карточек исключительно внутри активностей плагина Дашенька.
-    // Используем отдельные ключи, чтобы настройки соседнего Styling не пересекались.
-    var tileScaleKey = 'dashenka_plugin_card_scale_percent';
-    var tileScaleModeKey = 'dashenka_plugin_card_scale_mode';
-    var tileScaleStyleId = 'dashenka-plugin-card-scale';
+    // Число карточек в ряд только внутри активностей Дашеньки.
+    // Не изменяет styling.js и не использует transform/zoom.
+    var tileCountKey = 'dashenka_plugin_card_count';
+    var tileCountStyleId = 'dashenka-plugin-card-count';
 
-    function getTileScalePercent() {
-        var value = parseInt(Lampa.Storage.field(tileScaleKey), 10);
-        return [25, 50, 75, 100, 125, 150, 175, 200].indexOf(value) !== -1 ? value : 100;
+    function getTileCount() {
+        var value = parseInt(Lampa.Storage.field(tileCountKey), 10);
+        return [3, 4, 5, 6].indexOf(value) !== -1 ? value : 5;
     }
 
-    function getTileScaleMode() {
-        var mode = Lampa.Storage.field(tileScaleModeKey);
-        return mode === 'zoom' || mode === 'transform' || mode === 'combined' ? mode : 'zoom';
-    }
-
-    var tileScaleObserver = null;
-
-    function applyTileScale() {
-        var style = document.getElementById(tileScaleStyleId);
-        var factor = getTileScalePercent() / 100;
-        var mode = getTileScaleMode();
-        var zoom = factor;
-        var scale = 1;
-
-        if (mode === 'transform') {
-            zoom = 1;
-            scale = factor;
-        } else if (mode === 'combined') {
-            zoom = Math.sqrt(factor);
-            scale = Math.sqrt(factor);
-        }
+    function applyTileCount() {
+        var count = getTileCount();
+        var width = (100 / count).toFixed(4) + '%';
+        var style = document.getElementById(tileCountStyleId);
 
         if (!style) {
             style = document.createElement('style');
-            style.id = tileScaleStyleId;
+            style.id = tileCountStyleId;
             document.head.appendChild(style);
         }
 
-        // Масштабируем только карточки, найденные внутри активностей Дашеньки.
-        // JS-разметка класса надёжнее сложного CSS :not() и не зависит
-        // от того, как Lampa перестраивает контейнеры сетки.
         style.textContent = [
-            '.dashenka-plugin-card-scale-card {',
-            '    zoom: ' + zoom + ' !important;',
-            '    transform: scale(' + scale + ') !important;',
-            '    transform-origin: top left !important;',
+            '[class*="activity--sisi_"] .items-cards .card,',
+            '.activity--dashenka_saved .items-cards .card {',
+            '    width: ' + width + ' !important;',
+            '    flex: 0 0 ' + width + ' !important;',
+            '    max-width: ' + width + ' !important;',
+            '}',
+            '[class*="activity--sisi_"] .layer--grid .card,',
+            '.activity--dashenka_saved .layer--grid .card {',
+            '    width: ' + width + ' !important;',
+            '    flex: 0 0 ' + width + ' !important;',
+            '    max-width: ' + width + ' !important;',
             '}'
-        ].join('\n');
-
-        function markCards() {
-            var activities = document.querySelectorAll('[class*="activity--sisi_"], .activity--dashenka_saved');
-            var cards = document.querySelectorAll('.dashenka-plugin-card-scale-card');
-
-            Array.prototype.forEach.call(cards, function (card) {
-                var inDashenka = false;
-                Array.prototype.forEach.call(activities, function (activity) {
-                    if (activity.contains(card)) inDashenka = true;
-                });
-                if (!inDashenka) card.classList.remove('dashenka-plugin-card-scale-card');
-            });
-
-            Array.prototype.forEach.call(activities, function (activity) {
-                var items = activity.querySelectorAll('.card');
-                Array.prototype.forEach.call(items, function (card) {
-                    card.classList.add('dashenka-plugin-card-scale-card');
-                });
-            });
-        }
-
-        markCards();
-
-        if (!tileScaleObserver && document.body) {
-            tileScaleObserver = new MutationObserver(function () {
-                markCards();
-            });
-            tileScaleObserver.observe(document.body, {
-                childList: true,
-                subtree: true,
-                attributes: true,
-                attributeFilter: ['class']
-            });
-        }
+        ].join('\\n');
     }
 
-    function registerTileScaleSetting() {
+    function registerTileCountSetting() {
         if (!Lampa.SettingsApi || !Lampa.Storage) return;
 
         Lampa.SettingsApi.addParam({
             component: 'sisi',
             param: {
-                name: tileScaleModeKey,
+                name: tileCountKey,
                 type: 'select',
-                default: 'zoom',
+                default: '5',
                 values: {
-                    'zoom': 'Вариант 1 — Zoom (учитывает сетку)',
-                    'transform': 'Вариант 2 — Transform (визуальный)',
-                    'combined': 'Вариант 3 — Комбинированный'
+                    '3': '3 карточки в ряд',
+                    '4': '4 карточки в ряд',
+                    '5': '5 карточек в ряд',
+                    '6': '6 карточек в ряд'
                 }
             },
             field: {
-                name: 'Метод масштабирования',
-                description: 'Выбери способ изменения размера плиток только в Дашеньке.'
+                name: 'Карточек в ряд',
+                description: 'Количество карточек в ряд только в Дашеньке. Общий Styling не меняется.'
             },
             onChange: function (value) {
-                if (value === 'zoom' || value === 'transform' || value === 'combined') {
-                    if (Lampa.Storage.set) Lampa.Storage.set(tileScaleModeKey, value);
+                var count = parseInt(value, 10);
+                if ([3, 4, 5, 6].indexOf(count) !== -1) {
+                    if (Lampa.Storage.set) Lampa.Storage.set(tileCountKey, String(count));
                 }
-                applyTileScale();
+                applyTileCount();
             }
         });
 
-        Lampa.SettingsApi.addParam({
-            component: 'sisi',
-            param: {
-                name: tileScaleKey,
-                type: 'select',
-                default: '100',
-                values: {
-                    '25': 'Очень мелкие — 25%',
-                    '50': 'Мелкие — 50%',
-                    '75': 'Уменьшенные — 75%',
-                    '100': 'Оригинал — 100%',
-                    '125': 'Увеличенные — 125%',
-                    '150': 'Крупные — 150%',
-                    '175': 'Очень крупные — 175%',
-                    '200': 'Максимальные — 200%'
-                }
-            },
-            field: {
-                name: 'Масштаб плиток',
-                description: 'Размер карточек в процентах. Действует только внутри Дашеньки.'
-            },
-            onChange: function (value) {
-                var percent = parseInt(value, 10);
-                if ([25, 50, 75, 100, 125, 150, 175, 200].indexOf(percent) !== -1) {
-                    if (Lampa.Storage.set) Lampa.Storage.set(tileScaleKey, String(percent));
-                }
-                applyTileScale();
-            }
-        });
-
-        applyTileScale();
+        applyTileCount();
     }
 
     function start() {
@@ -503,7 +427,7 @@
         Lampa.Component.add(savedComponent, SavedView);
 
         Promise.all(sources.map(installSource)).then(function () {
-            registerTileScaleSetting();
+            registerTileCountSetting();
             Lampa.Menu.addButton('<span aria-hidden="true" style="display:inline-block;color:#ff1744;font-size:2.5em;font-weight:700;line-height:0.8;text-shadow:0 0 5px rgba(255,23,68,.35);">♥</span>', 'Дашенька', openMenu);
         });
     }
