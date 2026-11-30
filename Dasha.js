@@ -348,8 +348,8 @@
     }
 
 
-    // Число карточек в ряд только внутри активностей Дашеньки.
-    // Не изменяет styling.js и не использует transform/zoom.
+    // Тот же рабочий механизм card_scale из styling.js,
+    // ограниченный активностями Дашеньки.
     var tileCountKey = 'dashenka_plugin_card_count';
     var tileCountStyleId = 'dashenka-plugin-card-count';
 
@@ -360,7 +360,8 @@
 
     function applyTileCount() {
         var count = getTileCount();
-        var width = (100 / count).toFixed(4) + '%';
+        // 5 — исходный размер; 3/4 увеличивают, 6 уменьшает карточки.
+        var zoom = count === 3 ? 1.5 : count === 4 ? 1.25 : count === 6 ? 0.833333 : 1;
         var style = document.getElementById(tileCountStyleId);
 
         if (!style) {
@@ -370,19 +371,19 @@
         }
 
         style.textContent = [
-            '[class*="activity--sisi_"] .items-cards .card,',
-            '.activity--dashenka_saved .items-cards .card {',
-            '    width: ' + width + ' !important;',
-            '    flex: 0 0 ' + width + ' !important;',
-            '    max-width: ' + width + ' !important;',
-            '}',
             '[class*="activity--sisi_"] .layer--grid .card,',
-            '.activity--dashenka_saved .layer--grid .card {',
-            '    width: ' + width + ' !important;',
-            '    flex: 0 0 ' + width + ' !important;',
-            '    max-width: ' + width + ' !important;',
+            '[class*="activity--sisi_"] .items-cards .card,',
+            '[class*="activity--sisi_"] .category-full .card,',
+            '[class*="activity--sisi_"] .scroll--mask .card,',
+            '.activity--dashenka_saved .layer--grid .card,',
+            '.activity--dashenka_saved .items-cards .card,',
+            '.activity--dashenka_saved .category-full .card,',
+            '.activity--dashenka_saved .scroll--mask .card {',
+            '    zoom: ' + zoom + ';',
+            '    transform: scale(1);',
+            '    transform-origin: top left;',
             '}'
-        ].join('\n');
+        ].join('\\n');
     }
 
     function registerTileCountSetting() {
@@ -403,7 +404,7 @@
             },
             field: {
                 name: 'Карточек в ряд',
-                description: 'Количество карточек в ряд только в Дашеньке. Общий Styling не меняется.'
+                description: 'Использует механизм card_scale из Styling только внутри Дашеньки.'
             },
             onChange: function (value) {
                 var count = parseInt(value, 10);
