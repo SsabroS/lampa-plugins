@@ -369,7 +369,7 @@
  'use strict';
  if(!window.Lampa||!Lampa.Storage||window.ssabrosHeadFilterIntegrated)return;
  window.ssabrosHeadFilterIntegrated=true;
- var ROOT='bylampa_styles',COMPONENT='bylampa_head_filter_settings';
+ var ROOT='bylampa_styles';
  var ENABLE='bylampa_style_head_filter_enabled',PREFIX='bylampa_style_head_filter_show_',STYLE_ID='ssabros-head-filter-style';
  var items={
   search:{name:'Поиск',selector:'.open--search'},
@@ -402,14 +402,11 @@
  }
  function register(){
   if(!Lampa.SettingsApi)return;
-  // Настройки шапки доступны только как вложенная страница внутри «Стилизация»,
-  // не регистрируем отдельный пункт в общем меню настроек.
-  Lampa.SettingsApi.addParam({component:ROOT,param:{name:ENABLE,type:'trigger',default:true},field:{name:'Фильтр шапки',description:'Включает управление видимостью элементов шапки'},onChange:function(value){setValue(ENABLE,value!==false);}});
-  Lampa.SettingsApi.addParam({component:ROOT,param:{name:'bylampa_style_head_filter_folder',type:'button'},field:{name:'Настройка шапки',description:'Выбор элементов, которые отображаются в шапке'},onChange:function(){Lampa.Settings.create(COMPONENT,{onBack:function(){Lampa.Settings.create(ROOT);}});}});
-  Lampa.SettingsApi.addParam({component:COMPONENT,param:{name:'bylampa_style_head_filter_title',type:'title'},field:{name:'Отображать в шапке'}});
+  Lampa.SettingsApi.addParam({component:ROOT,param:{name:ENABLE,type:'trigger',default:true},field:{name:'Фильтр шапки',description:'Включает или выключает скрытие элементов шапки'},onChange:function(value){setValue(ENABLE,value!==false);}});
+  // Переключатели находятся прямо в «Стилизация». Не открываем незарегистрированный компонент.
   Object.keys(items).forEach(function(key){
    var storageKey=PREFIX+key;
-   Lampa.SettingsApi.addParam({component:COMPONENT,param:{name:storageKey,type:'trigger',default:true},field:{name:items[key].name},onChange:function(value){setValue(storageKey,value!==false);}});
+   Lampa.SettingsApi.addParam({component:ROOT,param:{name:storageKey,type:'trigger',default:true},field:{name:items[key].name},onChange:function(value){setValue(storageKey,value!==false);}});
   });
  }
  register();
