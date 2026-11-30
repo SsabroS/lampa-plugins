@@ -371,6 +371,8 @@
  var COMPONENT='bylampa_head_filter_settings';
  var ENABLE='bylampa_style_head_filter_enabled',PREFIX='bylampa_style_head_filter_show_',STYLE_ID='ssabros-head-filter-style';
  var items={search:{name:'Поиск',selector:'.open--search'},settings:{name:'Настройки',selector:'.open--settings'},premium:{name:'Премиум',selector:'.open--premium'},profile:{name:'Профиль',selector:'.open--profile'},feed:{name:'Новости',selector:'.open--feed'},notice:{name:'Уведомления',selector:'.notice--icon'},broadcast:{name:'Вещание',selector:'.open--broadcast'},fullscreen:{name:'Полноэкранный режим',selector:'.full-screen'},reload:{name:'Обновление страницы',selector:'.m-reload-screen'},blackfriday:{name:'Черная пятница',selector:'.black-friday__button'},split:{name:'Разделитель',selector:'.head__split'},time:{name:'Время',selector:'.head__time'}};
+ // Register the submenu component before adding its parameters; Settings.create() requires it to exist.
+ if(!(Lampa.SettingsApi.getComponent&&Lampa.SettingsApi.getComponent(COMPONENT))){Lampa.SettingsApi.addComponent({component:COMPONENT,name:'Настройка шапки',icon:'<svg><use xlink:href="#sprite-settings"></use></svg>'});}
  function enabled(){return Lampa.Storage.field(ENABLE)!==false;}
  function visible(key){return Lampa.Storage.field(PREFIX+key)!==false;}
  function apply(){
