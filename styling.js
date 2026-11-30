@@ -404,7 +404,7 @@
  }
  register();
  if(Lampa.Storage.listener&&Lampa.Storage.listener.follow)Lampa.Storage.listener.follow('change',function(event){
-  if(event.name==='activity'||event.name===ENABLE||event.name.indexOf(PREFIX)===0){
+  if(event.name==='activity'||event.name===ENABLE||(event.name&&event.name.indexOf(PREFIX)===0)){
    if(event.name==='activity')setTimeout(apply,350);else apply();
   }
  });
