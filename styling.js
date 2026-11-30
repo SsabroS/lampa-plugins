@@ -364,3 +364,49 @@
  registerScaleParam();
  if(window.appready)applyScale();else if(Lampa.Listener&&Lampa.Listener.follow)Lampa.Listener.follow('app',function(event){if(event.type==='ready')applyScale();});
 })();;
+/* ===== head_filter.js: интеграция в единый плагин Стилизация ===== */
+(function(){
+ 'use strict';
+ if(!window.Lampa||!Lampa.Storage||window.ssabrosHeadFilterIntegrated)return;
+ window.ssabrosHeadFilterIntegrated=true;
+ var ROOT='bylampa_styles',COMPONENT='bylampa_head_filter_settings';
+ var ENABLE='bylampa_style_head_filter_enabled',PREFIX='bylampa_style_head_filter_show_';
+ var items={
+  search:{name:'Поиск',selector:'.open--search'},
+  settings:{name:'Настройки',selector:'.open--settings'},
+  premium:{name:'Премиум',selector:'.open--premium'},
+  profile:{name:'Профиль',selector:'.open--profile'},
+  feed:{name:'Новости',selector:'.open--feed'},
+  notice:{name:'Уведомления',selector:'.notice--icon'},
+  broadcast:{name:'Вещание',selector:'.open--broadcast'},
+  fullscreen:{name:'Полноэкранный режим',selector:'.full-screen'},
+  reload:{name:'Обновление страницы',selector:'.m-reload-screen'},
+  blackfriday:{name:'Черная пятница',selector:'.black-friday__button'},
+  split:{name:'Разделитель',selector:'.head__split'},
+  time:{name:'Время',selector:'.head__time'}
+ };
+ function enabled(){return Lampa.Storage.field(ENABLE)!==false;}
+ function visible(key){return Lampa.Storage.field(PREFIX+key)!==false;}
+ function apply(){
+  Object.keys(items).forEach(function(key){
+   var show=!enabled()||visible(key);
+   try{if(show)$(items[key].selector).show();else $(items[key].selector).hide();}catch(e){}
+  });
+ }
+ function register(){
+  if(!Lampa.SettingsApi)return;
+  Lampa.SettingsApi.addParam({component:ROOT,param:{name:ENABLE,type:'trigger',default:true},field:{name:'Фильтр шапки',description:'Включает управление видимостью элементов шапки'},onChange:apply});
+  Lampa.SettingsApi.addParam({component:ROOT,param:{name:'bylampa_style_head_filter_folder',type:'button'},field:{name:'Настройка шапки',description:'Выбор элементов, которые отображаются в шапке'},onChange:function(){Lampa.Settings.create(COMPONENT,{onBack:function(){Lampa.Settings.create(ROOT);}});}});
+  Lampa.SettingsApi.addParam({component:COMPONENT,param:{type:'title'},field:{name:'Отображать в шапке'}});
+  Object.keys(items).forEach(function(key){
+   Lampa.SettingsApi.addParam({component:COMPONENT,param:{name:PREFIX+key,type:'trigger',default:true},field:{name:items[key].name},onChange:apply});
+  });
+ }
+ register();
+ if(Lampa.Storage.listener&&Lampa.Storage.listener.follow)Lampa.Storage.listener.follow('change',function(event){
+  if(event.name==='activity'||event.name===ENABLE||event.name.indexOf(PREFIX)===0){
+   if(event.name==='activity')setTimeout(apply,350);else apply();
+  }
+ });
+ if(window.appready)apply();else if(Lampa.Listener&&Lampa.Listener.follow)Lampa.Listener.follow('app',function(event){if(event.type==='ready')apply();});
+})();
