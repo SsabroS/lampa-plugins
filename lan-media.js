@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.24.4-ui-image-scale-150';
+  var VERSION = '0.24.5-folder-poster-size-inline-zoom';
   var QNAP_USER = 'SsabroS';
   // Один пункт в интерфейсе: сначала прямой LAN, внешний адрес — только резерв.
   var NAS = {
@@ -780,19 +780,19 @@
       '.lan-media-grid .card{box-sizing:border-box;border-radius:.48em;overflow:hidden}',
       '.lan-media-grid .lan-media-file.card--collection{width:12.5%!important;flex:0 0 12.5%;padding-left:.35em;padding-right:.35em}',
       '.lan-media-grid .lan-media-file.card--collection .card__view{padding-bottom:132%!important}',
-      '.lan-media-grid .lan-media-folder{width:9.8%!important;flex:0 0 9.8%;padding-left:.3em;padding-right:.3em;margin-top:10vh}',
-      '.lan-media-grid .lan-media-folder .card__view{padding-bottom:86%!important}',
+      '.lan-media-grid .lan-media-folder{width:12.5%!important;flex:0 0 12.5%;padding-left:.35em;padding-right:.35em;margin-top:10vh}',
+      '.lan-media-grid .lan-media-folder .card__view{padding-bottom:132%!important}',
       '.lan-media-grid .card__view{border-radius:.48em;overflow:hidden;background:#121c29;border:1px solid rgba(255,255,255,.08);transition:border-color .16s ease,box-shadow .16s ease}',
-      '.lan-media-grid .card__img{object-fit:cover;transform:scale(1.5);transform-origin:center}',
+      '.lan-media-grid .card__img{object-fit:cover}',
       '.lan-media-grid .card__title{font-size:.9em;line-height:1.2;max-height:2.4em;overflow:hidden}',
       '.lan-media-grid .card__age{font-size:.78em;opacity:.7}',
       '.lan-media-grid .card__vote{font-size:.78em}',
-      '.lan-media-grid .lan-media-folder .card__img{object-fit:contain;padding:12%;box-sizing:border-box;background:#172536}',
+      '.lan-media-grid .lan-media-folder .card__img{object-fit:contain;background:#172536}',
       '.lan-media-grid .lan-media-folder .card__title{font-weight:600;font-size:.86em}',
       '.lan-media-empty{padding:3em 1.5em;text-align:center;opacity:.7;font-size:1.1em}',
       '.lan-media-grid .card.focus .card__view{border-color:#45d5d0;box-shadow:0 0 0 .12em rgba(69,213,208,.72),0 0 1em rgba(69,213,208,.2)}',
-      '@media screen and (max-width:900px){.lan-media-grid .lan-media-file.card--collection{width:16.66%!important;flex-basis:16.66%}.lan-media-grid .lan-media-folder{width:12.2%!important;flex-basis:12.2%}.lan-media-info{right:1em;width:48%;top:4.7em}}',
-      '@media screen and (max-width:600px){.lan-media-grid .lan-media-file.card--collection{width:25%!important;flex-basis:25%}.lan-media-grid .lan-media-folder{width:19%!important;flex-basis:19%}.lan-media-info{right:1em;left:1em;top:4.5em;width:auto;max-width:none;max-height:45%;font-size:.78em}}'
+      '@media screen and (max-width:900px){.lan-media-grid .lan-media-file.card--collection{width:16.66%!important;flex-basis:16.66%}.lan-media-grid .lan-media-folder{width:16.66%!important;flex-basis:16.66%}.lan-media-info{right:1em;width:48%;top:4.7em}}',
+      '@media screen and (max-width:600px){.lan-media-grid .lan-media-file.card--collection{width:25%!important;flex-basis:25%}.lan-media-grid .lan-media-folder{width:25%!important;flex-basis:25%}.lan-media-info{right:1em;left:1em;top:4.5em;width:auto;max-width:none;max-height:45%;font-size:.78em}}'
     ].join('');
     var style = document.createElement('style');
     style.id = 'lan-media-poster-styles';
@@ -891,7 +891,25 @@
       else if (kind === 'file') card.addClass('lan-media-file');
 
       card.find('.card__title').text(title);
-      card.find('.card__img').attr('src', image || mediaFallbackSvg());
+      var view = card.find('.card__view');
+      var poster = card.find('.card__img');
+      view.css({ position: 'relative', overflow: 'hidden' });
+      poster.attr('src', image || mediaFallbackSvg());
+      // Inline sizing is intentional: some Android/Tizen Lampa themes override
+      // .card__img transforms, so apply the zoom only to this plugin's cards.
+      poster.css({
+        width: '150%',
+        height: '150%',
+        maxWidth: 'none',
+        maxHeight: 'none',
+        position: 'absolute',
+        left: '-25%',
+        top: '-25%',
+        transform: 'none',
+        objectFit: kind === 'folder' ? 'contain' : 'cover',
+        padding: '0',
+        boxSizing: 'border-box'
+      });
       card.find('.card__age').remove();
 
       card.on('hover:focus', function () {
