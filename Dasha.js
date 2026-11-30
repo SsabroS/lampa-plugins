@@ -348,76 +348,6 @@
     }
 
 
-    // Тот же рабочий механизм card_scale из styling.js,
-    // ограниченный активностями Дашеньки.
-    var tileCountKey = 'dashenka_plugin_card_count';
-    var tileCountStyleId = 'dashenka-plugin-card-count';
-
-    function getTileCount() {
-        var value = parseInt(Lampa.Storage.field(tileCountKey), 10);
-        return [3, 4, 5, 6].indexOf(value) !== -1 ? value : 5;
-    }
-
-    function applyTileCount() {
-        var count = getTileCount();
-        // 5 — исходный размер; 3/4 увеличивают, 6 уменьшает карточки.
-        var zoom = count === 3 ? 1.5 : count === 4 ? 1.25 : count === 6 ? 0.833333 : 1;
-        var style = document.getElementById(tileCountStyleId);
-
-        if (!style) {
-            style = document.createElement('style');
-            style.id = tileCountStyleId;
-            document.head.appendChild(style);
-        }
-
-        style.textContent = [
-            '[class*="activity--sisi_"] .layer--grid .card,',
-            '[class*="activity--sisi_"] .items-cards .card,',
-            '[class*="activity--sisi_"] .category-full .card,',
-            '[class*="activity--sisi_"] .scroll--mask .card,',
-            '.activity--dashenka_saved .layer--grid .card,',
-            '.activity--dashenka_saved .items-cards .card,',
-            '.activity--dashenka_saved .category-full .card,',
-            '.activity--dashenka_saved .scroll--mask .card {',
-            '    zoom: ' + zoom + ';',
-            '    transform: scale(1);',
-            '    transform-origin: top left;',
-            '}'
-        ].join('\\n');
-    }
-
-    function registerTileCountSetting() {
-        if (!Lampa.SettingsApi || !Lampa.Storage) return;
-
-        Lampa.SettingsApi.addParam({
-            component: 'sisi',
-            param: {
-                name: tileCountKey,
-                type: 'select',
-                default: '5',
-                values: {
-                    '3': '3 карточки в ряд',
-                    '4': '4 карточки в ряд',
-                    '5': '5 карточек в ряд',
-                    '6': '6 карточек в ряд'
-                }
-            },
-            field: {
-                name: 'Карточек в ряд',
-                description: 'Использует механизм card_scale из Styling только внутри Дашеньки.'
-            },
-            onChange: function (value) {
-                var count = parseInt(value, 10);
-                if ([3, 4, 5, 6].indexOf(count) !== -1) {
-                    if (Lampa.Storage.set) Lampa.Storage.set(tileCountKey, String(count));
-                }
-                applyTileCount();
-            }
-        });
-
-        applyTileCount();
-    }
-
     function start() {
         var style = document.createElement('style');
         style.textContent = [
@@ -428,7 +358,6 @@
         Lampa.Component.add(savedComponent, SavedView);
 
         Promise.all(sources.map(installSource)).then(function () {
-            registerTileCountSetting();
             Lampa.Menu.addButton('<span aria-hidden="true" style="display:inline-block;color:#ff1744;font-size:2.5em;font-weight:700;line-height:0.8;text-shadow:0 0 5px rgba(255,23,68,.35);">♥</span>', 'Дашенька', openMenu);
         });
     }
