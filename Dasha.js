@@ -382,7 +382,7 @@
             '    flex: 0 0 ' + width + ' !important;',
             '    max-width: ' + width + ' !important;',
             '}'
-        ].join('\\n');
+        ].join('\n');
     }
 
     function registerTileCountSetting() {
