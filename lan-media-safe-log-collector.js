@@ -4,14 +4,14 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.24.1-mediainfo-delay-setting';
+  var VERSION = '0.24.2';
   var QNAP_USER = 'SsabroS';
   // Один пункт в интерфейсе: сначала прямой LAN, внешний адрес — только резерв.
   var NAS = {
     title: 'QNAP TS-462',
     routes: [
       { label: 'локальная сеть', host: 'http://192.168.1.62:8080' },
-      { label: 'внешний доступ', host: 'http://ssabros.crazedns.ru:8080' }
+      { label: 'внешний доступ', host: 'https://ssabros.crazedns.ru:8080', requiresHttps: true }
     ]
   };
   var SHARE_PATH = '/Public';
@@ -193,7 +193,7 @@
 
     var password = getPassword();
     if (!password) {
-      note('Сначала введи пароль QNAP');
+      callback(new Error('Сначала введи пароль QNAP'));
       return;
     }
 
@@ -237,24 +237,19 @@
           return;
         }
 
-        var safeResponse = String(raw || '');
-        var sidStart = safeResponse.indexOf('<authSid');
-        if (sidStart >= 0) {
-          var sidEnd = safeResponse.indexOf('</authSid>', sidStart);
-          if (sidEnd >= 0) safeResponse = safeResponse.slice(0, sidStart) + '<authSid>[скрыт]</authSid>' + safeResponse.slice(sidEnd + 10);
-        }
-        callback(new Error('Неожиданный ответ QNAP на авторизацию: ' + (safeResponse.slice(0, 220) || 'пустой ответ')));
+        callback(new Error(raw ? 'Неожиданный ответ QNAP на авторизацию' : 'Пустой ответ QNAP на авторизацию'));
       }
     });
   }
 
-  function listFolder(nas, path, callback, retried) {
-    login(nas, function (loginError, sid) {
-      if (loginError) {
-        callback(loginError);
-        return;
-      }
+  function listFolder(nas, path, callback) {
+    var limit = 200;
+    var entries = [];
+    var seenNames = Object.create(null);
+    var relogged = false;
+    var pathPrefix = path.replace(/\/$/, '') + '/';
 
+    function readPage(sid, start) {
       httpGet(nas, '/cgi-bin/filemanager/utilRequest.cgi', {
         func: 'get_list',
         sid: sid,
@@ -262,20 +257,17 @@
         list_mode: 'all',
         path: path,
         dir: 'ASC',
-        limit: 200,
+        limit: limit,
         sort: 'filename',
-        start: 0,
+        start: start,
         hidden_file: 0
       }, function (error, raw) {
         if (error) {
-          if (/401|403|invalid sid|session/i.test(error.message || '')) {
-            delete sessions[nas.host];
-            if (!retried) {
-              listFolder(nas, path, callback, true);
-              return;
-            }
+          if (/\b(?:401|403)\b|invalid sid|session/i.test(error.message || '')) {
+            renewSession(sid, start);
+          } else {
+            callback(new Error('Не удалось получить список файлов QNAP'));
           }
-          callback(error);
           return;
         }
 
@@ -283,32 +275,71 @@
         try {
           data = parseJson(raw);
         } catch (e) {
-          callback(e);
+          callback(new Error('QNAP вернул некорректный список файлов'));
           return;
         }
 
-        if (data && Number(data.status) === 4) {
+        var status = data && data.status != null ? String(data.status) : '';
+        if (status === '17') {
+          renewSession(sid, start);
+          return;
+        }
+        if (status === '4') {
           callback(new Error('QNAP запретил чтение папки ' + path + ' (нет прав)'));
           return;
         }
 
-        var rows = Array.isArray(data) ? data : (data && Array.isArray(data.datas) ? data.datas : []);
-        var entries = rows.map(function (row) {
-          var name = row.filename || row.name || row.text || '';
+        var rows = Array.isArray(data) ? data : data && data.datas;
+        if ((status && status !== '1') || !Array.isArray(rows)) {
+          var statusCode = /^\d+$/.test(status) ? ' (код QNAP ' + status + ')' : '';
+          callback(new Error('QNAP не вернул список файлов' + statusCode));
+          return;
+        }
+
+        var total = data.total != null && /^\d+$/.test(String(data.total)) ? Number(data.total) : null;
+        var newNames = 0;
+        rows.forEach(function (row) {
+          var name = row && (row.filename || row.name || row.text);
+          if (typeof name !== 'string' || !name || seenNames[name]) return;
+          seenNames[name] = true;
+          newNames++;
           var isDir = Number(row.isfolder) === 1 || row.isdir === true;
-          return {
-            name: name,
-            dir: isDir,
-            path: path.replace(/\/$/, '') + '/' + name,
-            size: Number(row.filesize) || 0
-          };
-        }).filter(function (entry) {
-          return entry.name && (entry.dir || VIDEO_EXT.test(entry.name));
+          if (isDir || VIDEO_EXT.test(name)) {
+            entries.push({ name: name, dir: isDir, path: pathPrefix + name, size: Number(row.filesize) || 0 });
+          }
         });
 
-        callback(null, entries);
+        var next = start + rows.length;
+        if ((rows.length && start && !newNames) || (!rows.length && total !== null && start < total)) {
+          callback(new Error('QNAP вернул неполный список файлов'));
+          return;
+        }
+        if (total === null ? rows.length >= limit : next < total) {
+          readPage(sid, next);
+        } else {
+          callback(null, entries);
+        }
       });
-    });
+    }
+
+    function renewSession(sid, start) {
+      if (sessions[nas.host] && sessions[nas.host].sid === sid) delete sessions[nas.host];
+      if (relogged) {
+        callback(new Error('Сессия QNAP недействительна. Подключись к медиатеке заново.'));
+        return;
+      }
+      relogged = true;
+      readWithLogin(start);
+    }
+
+    function readWithLogin(start) {
+      login(nas, function (error, sid) {
+        if (error) callback(error);
+        else readPage(sid, start);
+      });
+    }
+
+    readWithLogin(0);
   }
 
   function humanSize(size) {
@@ -821,6 +852,7 @@
     var metaPanel = $('<div class="lan-media-info"></div>');
     var mediaTimer = null;
     var mediaRequestId = 0;
+    var loadRequestId = 0;
     var scroll = new Lampa.Scroll({ mask: true, over: true });
     var body = $('<div class="category-full lan-media-grid"></div>');
     var last = false;
@@ -991,6 +1023,7 @@
     }
 
     this.load = function () {
+      var loadId = ++loadRequestId;
       var current = stack[stack.length - 1];
       clearMediaInfo();
       updateHead();
@@ -1000,6 +1033,7 @@
 
       if (self.activity) self.activity.loader(true);
       listFolder(nas, current.path, function (error, entries) {
+        if (loadId !== loadRequestId) return;
         if (error) {
           if (self.activity) {
             self.activity.loader(false);
@@ -1064,6 +1098,7 @@
     this.stop = function () { clearMediaInfo(); };
     this.render = function () { return html; };
     this.destroy = function () {
+      loadRequestId++;
       clearMediaInfo();
       body.empty();
       scroll.destroy();
@@ -1094,6 +1129,10 @@
         note('QNAP TS-462: ' + (lastError ? lastError.message : 'нет доступного адреса'));
         return;
       }
+      if (route.requiresHttps && !/^https:\/\//i.test(route.host)) {
+        note('Внешний доступ к QNAP требует HTTPS');
+        return;
+      }
       var target = {
         title: nas.title || 'QNAP TS-462',
         host: route.host,
@@ -1119,7 +1158,9 @@
             return;
           }
 
-          note('QNAP TS-462: ' + error.message);
+          note(route.requiresHttps
+            ? 'Не удалось подключиться к QNAP по HTTPS'
+            : 'QNAP TS-462: ' + error.message);
           return;
         }
 
