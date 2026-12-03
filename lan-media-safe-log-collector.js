@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.25.1';
+  var VERSION = '0.25.2';
   var QNAP_USER = 'SsabroS';
   // Один пункт в интерфейсе: сначала прямой LAN, внешний адрес — только резерв.
   var NAS = {
@@ -878,10 +878,6 @@
       '.lan-media-brand{display:inline-block;margin-right:.75em;font-weight:800}',
       '.lan-media-path{color:#bdcce0}',
       '.lan-media-content{position:relative}',
-      '.lan-media-bottom-dock{display:flex;flex-direction:column}',
-      '.lan-media-bottom-dock .lan-media-top{flex:0 0 auto}',
-      '.lan-media-bottom-dock .lan-media-content{flex:1 1 auto;min-height:0}',
-      '.lan-media-bottom-dock .lan-media-content>.scroll{height:100%!important}',
       '.lan-media-drives{display:flex;flex-wrap:wrap;flex:0 0 100%;margin:0 .5em .65em}',
       '.lan-media-drive{margin:0 .45em .35em 0;padding:.45em .75em;border-radius:.5em;background:#223145;color:#e9f3ff}',
       '.lan-media-drive.is-current{font-weight:700}',
@@ -889,9 +885,10 @@
       '.lan-media-preview{display:none}',
       '.lan-media-gallery .lan-media-grid .lan-media-card{width:20%!important;flex:0 0 20%}',
       '.lan-media-gallery .lan-media-grid .lan-media-card .card__view{padding-bottom:138%!important}',
-      '.lan-media-gallery .lan-media-grid .lan-media-card.focus,.lan-media-gallery .lan-media-grid .lan-media-card.focus .card__view,.lan-media-gallery .lan-media-grid .lan-media-card.focus .card__img{transform:none!important;box-shadow:none!important}',
-      '.lan-media-gallery .lan-media-grid .lan-media-card .card__view::after{content:none!important}',
-      '.lan-media-gallery .lan-media-grid .lan-media-card.focus .card__view::after{content:""!important;position:absolute;inset:0;top:0;right:0;bottom:0;left:0;z-index:6;border:0;border-radius:inherit;box-shadow:inset 0 0 0 .17em #69b8ff;pointer-events:none}',
+      '.lan-media-gallery .lan-media-card.focus,.lan-media-dashboard .lan-media-card.focus,.lan-media-gallery .lan-media-card.focus .card__view,.lan-media-dashboard .lan-media-card.focus .card__view,.lan-media-gallery .lan-media-card.focus .card__img,.lan-media-dashboard .lan-media-card.focus .card__img{transform:none!important;box-shadow:none!important}',
+      '.lan-media-gallery .lan-media-card .card__view::after,.lan-media-dashboard .lan-media-card .card__view::after{content:none!important}',
+      '.lan-media-gallery .lan-media-card.focus .card__view::after,.lan-media-dashboard .lan-media-card.focus .card__view::after{content:""!important;position:absolute;top:0;right:0;bottom:0;left:0;z-index:6;border:0;border-radius:inherit;box-shadow:inset 0 0 0 .17em #69b8ff;pointer-events:none}',
+      '.lan-media-dashboard .lan-media-card.focus .card__view::after{box-shadow:inset 0 0 0 .17em #7ff0bb}',
       '.lan-media-explorer{background:#201b18}',
       '.lan-media-explorer .lan-media-drive{background:#3c2d23;color:#fff3e1}',
       '.lan-media-explorer .lan-media-drive.focus{outline-color:#ffc165}',
@@ -915,13 +912,11 @@
       '.lan-media-explorer .lan-media-grid .lan-media-folder .card__view,.lan-media-explorer .lan-media-grid .lan-media-folder .card__img{background:#453322!important}',
       '.lan-media-dashboard .lan-media-grid .lan-media-folder .card__view,.lan-media-dashboard .lan-media-grid .lan-media-folder .card__img{background:#264538!important}',
       '.lan-media-dashboard .lan-media-grid .lan-media-folder .card__img,.lan-media-explorer .lan-media-grid .lan-media-folder .card__img{padding:.4em;object-fit:contain}',
-      '.lan-media-dashboard .lan-media-grid .lan-media-card.focus .card__view{box-shadow:inset 0 0 0 .16em #7ff0bb,0 0 0 .14em #7ff0bb}',
       '.lan-media-dashboard .lan-media-group{display:block;flex:0 0 100%;margin:.85em .5em .55em;font-weight:700;color:#b6efd2}',
       '.lan-media-gallery .lan-media-group,.lan-media-explorer .lan-media-group{display:none}',
       '.lan-media-screen .lan-media-info--top,.lan-media-screen .lan-media-info--bottom{left:1.3em;right:1.3em;width:auto;max-width:none;max-height:35%;padding:.65em .9em;background:rgba(12,20,30,.96)}',
       '.lan-media-screen .lan-media-info--top{top:3.5em;bottom:auto}',
-      '.lan-media-screen .lan-media-info--bottom{display:block;flex:0 0 auto;position:relative;top:auto;right:auto;bottom:auto;left:auto;margin:.35em 1.3em .65em;min-height:2.7em;opacity:1;transform:none;transition:none}',
-      '.lan-media-info__placeholder{margin:0;font-weight:700;color:#a0b8d8}',
+      '.lan-media-screen .lan-media-info--bottom{top:auto;bottom:.65em}',
       '.lan-media-screen .lan-media-info--cloud{right:auto;bottom:auto;transform:none;transition:none}',
       '@media screen and (min-width:821px){.lan-media-explorer .lan-media-info--top{right:33%}}',
       '.lan-media-info--top .lan-media-info__rows,.lan-media-info--bottom .lan-media-info__rows{display:flex;flex-wrap:wrap}',
@@ -968,7 +963,6 @@
       metaPanel.css({ left: '', top: '', width: '', maxHeight: '', visibility: '' });
       var position = savedChoice(MEDIA_INFO_POSITION_KEY, MEDIA_INFO_POSITIONS).value;
       metaPanel.addClass('lan-media-info--' + position);
-      html.toggleClass('lan-media-bottom-dock', position === 'bottom');
       clearMediaInfo();
     }
 
@@ -984,9 +978,6 @@
       mediaTimer = null;
       mediaRequestId++;
       metaPanel.empty().removeClass('is-visible');
-      if (metaPanel.hasClass('lan-media-info--bottom')) {
-        metaPanel.append($('<p class="lan-media-info__placeholder"></p>').text('Media Info'));
-      }
     }
 
     function positionCloud() {
@@ -1065,7 +1056,6 @@
       metaPanel.css({ left: '', top: '', width: '', maxHeight: '', visibility: '' });
       metaPanel.addClass('is-visible');
       positionCloud();
-      if (last && metaPanel.hasClass('lan-media-info--bottom')) scroll.update($(last), true);
     }
 
     function scheduleMediaInfo(entry) {
