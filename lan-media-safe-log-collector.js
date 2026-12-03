@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.25.3';
+  var VERSION = '0.25.4';
   var QNAP_USER = 'SsabroS';
   // Один пункт в интерфейсе: сначала прямой LAN, внешний адрес — только резерв.
   var NAS = {
@@ -476,10 +476,61 @@
     return null;
   }
 
+  function installPlaybackCheckpoints() {
+    var events = Lampa.Player && Lampa.Player.listener;
+    if (!events || typeof events.follow !== 'function' || window.__lan_media_checkpoints) return;
+    window.__lan_media_checkpoints = true;
+
+    var timeline = null;
+    var timer = null;
+    var savedTime = 0;
+    var savedPercent = 0;
+
+    function save() {
+      if (!timeline || timeline.waiting_for_user || timeline.stop_recording) return;
+      var time = Number(timeline.time);
+      var duration = Number(timeline.duration);
+      var percent = Number(timeline.percent);
+      if (!isFinite(time) || time <= 0 || !isFinite(duration) || duration <= 0 ||
+          !isFinite(percent) || (time === savedTime && percent === savedPercent)) return;
+      try {
+        timeline.handler(percent, time, duration);
+      } catch (e) {
+        return;
+      }
+      savedTime = time;
+      savedPercent = percent;
+    }
+
+    function stop() {
+      save();
+      clearInterval(timer);
+      timer = null;
+      timeline = null;
+    }
+
+    events.follow('start', function (event) {
+      stop();
+      var item = event && (event.data || event);
+      if (!item || !item.lanMediaPlayback || !item.timeline || typeof item.timeline.handler !== 'function') return;
+      timeline = item.timeline;
+      savedTime = Number(timeline.time) || 0;
+      savedPercent = Number(timeline.percent) || 0;
+      timer = setInterval(save, 10000);
+    });
+    events.follow('destroy', stop);
+    events.follow('close', stop);
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden || document.visibilityState === 'hidden') save();
+    });
+    window.addEventListener('pagehide', save);
+  }
+
   function makePlayerItem(item, sid) {
     var result = {
       title: item.name.replace(/\.[^.]+$/, ''),
-      url: streamUrl(currentNas, item.parentPath, item.name, sid)
+      url: streamUrl(currentNas, item.parentPath, item.name, sid),
+      lanMediaPlayback: true
     };
     var timeline = timelineFor(item);
     if (timeline) result.timeline = timeline;
@@ -1679,6 +1730,7 @@
 
   function init() {
     refreshSavedSettings();
+    installPlaybackCheckpoints();
     if (Lampa.Storage && Lampa.Storage.listener && typeof Lampa.Storage.listener.follow === 'function' && !window.__lan_media_storage_listener) {
       Lampa.Storage.listener.follow('change', function (event) {
         if (!event) return;
