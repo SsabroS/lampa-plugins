@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.25.2';
+  var VERSION = '0.25.3';
   var QNAP_USER = 'SsabroS';
   // Один пункт в интерфейсе: сначала прямой LAN, внешний адрес — только резерв.
   var NAS = {
@@ -29,6 +29,8 @@
   var MEDIA_INFO_DELAY_KEY = 'lan_media_ffprobe_delay_seconds';
   var LIBRARY_STYLE_KEY = 'lan_media_library_style';
   var MEDIA_INFO_POSITION_KEY = 'lan_media_info_position';
+  var KP_API_KEY_STORAGE = 'lan_media_kp_api_key';
+  var KP_RATING_TTL = 24 * 60 * 60 * 1000;
   var LIBRARY_STYLES = [
     { value: 'gallery', title: 'Киногалерея' },
     { value: 'explorer', title: 'Проводник' },
@@ -41,6 +43,7 @@
   ];
   var mediaInfoApiKey = '';
   var mediaInfoDelay = 2;
+  var kpApiKey = '';
 
   function storageGet(key, fallback) {
     try {
@@ -94,6 +97,7 @@
       qnapPassword = String(storageGet(PASSWORD_KEY, '') || '');
     }
     mediaInfoApiKey = String(storageGet(MEDIA_INFO_KEY_STORAGE, '') || '');
+    kpApiKey = String(storageGet(KP_API_KEY_STORAGE, '') || '');
     var savedDelay = parseInt(storageGet(MEDIA_INFO_DELAY_KEY, 2), 10);
     mediaInfoDelay = [1, 2, 3, 4, 5, 7, 10].indexOf(savedDelay) >= 0 ? savedDelay : 2;
   }
@@ -790,6 +794,81 @@
     try { return Lampa.Api.img(meta.poster_path); } catch (e) { return ''; }
   }
 
+  function kpRating(value) {
+    var rating = Number(value);
+    return rating > 0 && rating <= 10 ? rating : 0;
+  }
+
+  function cachedKpRating(meta) {
+    if (!meta) return 0;
+    if (meta.kp_checked_at > Date.now() - KP_RATING_TTL && kpRating(meta.kp_lookup_rating)) {
+      return kpRating(meta.kp_lookup_rating);
+    }
+    // rating.js indexes its shared cache by movie ID.
+    var cache = storageGet('kp_rating', {});
+    var entry = meta.id && cache[meta.id];
+    if (entry && entry.timestamp > Date.now() - KP_RATING_TTL && kpRating(entry.kp)) {
+      return kpRating(entry.kp);
+    }
+    return kpRating(meta.kp_rating || meta.kinopoisk_rating);
+  }
+
+  function chooseKpFilm(items, meta) {
+    var year = Number(String(meta.release_date || '').slice(0, 4));
+    var type = meta.media_type === 'tv' ? 'TV_SERIES' : 'FILM';
+    var titles = [normalizeTitle(meta.title), normalizeTitle(meta.original_title)].filter(Boolean);
+    var matches = items.filter(function (film) {
+      return film && (!film.type || film.type === type || (type === 'TV_SERIES' && film.type === 'MINI_SERIES')) &&
+        (!year || Number(film.year) === year) &&
+        [film.nameRu, film.nameEn, film.nameOriginal].some(function (title) {
+          return titles.indexOf(normalizeTitle(title)) !== -1;
+        });
+    });
+    return matches.length === 1 && matches[0].kinopoiskId ? matches[0] : null;
+  }
+
+  var kpRequests = {};
+
+  function lookupKpRating(meta, callback) {
+    if (!kpApiKey || !meta.id || !meta.title || !Lampa.Reguest ||
+        meta.kp_checked_at > Date.now() - KP_RATING_TTL) return;
+    var key = meta.media_type + '|' + meta.id;
+    if (kpRequests[key]) {
+      if (kpRequests[key].indexOf(callback) < 0) kpRequests[key].push(callback);
+      return;
+    }
+    var network = new Lampa.Reguest();
+    if (typeof network.silent !== 'function') return;
+    kpRequests[key] = [callback];
+
+    function complete(film) {
+      var callbacks = kpRequests[key] || [];
+      delete kpRequests[key];
+      if (film === undefined) return;
+      meta.kp_lookup_rating = film ? kpRating(film.ratingKinopoisk) : 0;
+      meta.kp_checked_at = Date.now();
+      savePosterCache();
+      callbacks.forEach(function (notify) { notify(); });
+    }
+
+    var params = { keyword: meta.title };
+    var year = Number(String(meta.release_date || '').slice(0, 4));
+    if (year) params.yearFrom = params.yearTo = year;
+    try {
+      network.timeout(10000);
+      network.silent('https://kinopoiskapiunofficial.tech/api/v2.2/films?' + encodeQuery(params), function (raw) {
+        try {
+          var result = typeof raw === 'string' ? parseJson(raw) : raw;
+          complete(result && Array.isArray(result.items) ? chooseKpFilm(result.items, meta) : undefined);
+        } catch (e) {
+          complete();
+        }
+      }, function () { complete(); }, false, { headers: { 'X-API-KEY': kpApiKey } });
+    } catch (e) {
+      complete();
+    }
+  }
+
     function mediaFallbackSvg() {
     var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 450"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#1a2744"/><stop offset="1" stop-color="#0d1526"/></linearGradient><linearGradient id="play" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#6eb6ff"/><stop offset="1" stop-color="#3d8bff"/></linearGradient></defs><rect width="300" height="450" rx="16" fill="url(#g)"/><circle cx="150" cy="210" r="42" fill="none" stroke="url(#play)" stroke-width="6" opacity=".9"/><path d="M138 188l36 22-36 22z" fill="#6eb6ff"/><text x="150" y="320" fill="#8eb4e0" font-size="15" text-anchor="middle" font-family="system-ui,Arial" opacity=".8">LAN MEDIA</text></svg>';
     return 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg);
@@ -818,17 +897,7 @@
       age.text(year);
     }
 
-    // Сначала рейтинг КП; TMDB показываем только с явной подписью источника.
-    var kpVote = meta ? Number(meta.kp_rating || meta.kinopoisk_rating) || 0 : 0;
-    var tmdbVote = meta ? Number(meta.tmdb_rating || meta.vote_average) || 0 : 0;
-    var ratingValue = kpVote > 0 ? kpVote : tmdbVote;
-    var ratingLabel = kpVote > 0 ? 'КП ' : 'TMDB ';
-    var view = card.find('.card__view');
-    card.find('.lan-media-vote').remove();
-    if (ratingValue > 0) {
-      var rating = $('<div class="card__vote lan-media-vote"></div>').text(ratingLabel + ratingValue.toFixed(1));
-      view.append(rating);
-    }
+    applyRating(card, meta);
 
     var url = posterUrl(meta);
     if (url) {
@@ -838,6 +907,19 @@
       image.on('error.lanmedia', function () { image.attr('src', mediaFallbackSvg()); });
       image.attr('src', url);
     }
+  }
+
+  function applyRating(card, meta) {
+    var kpVote = cachedKpRating(meta);
+    var tmdbVote = meta ? kpRating(meta.tmdb_rating || meta.vote_average) : 0;
+    var rating = kpVote || tmdbVote;
+    card.find('.lan-media-vote').remove();
+    if (rating) {
+      card.find('.card__view').append(
+        $('<div class="card__vote lan-media-vote"></div>').text((kpVote ? 'КП ' : 'TMDB ') + rating.toFixed(1))
+      );
+    }
+    return kpVote;
   }
 
   function addBrowserStyles() {
@@ -918,7 +1000,7 @@
       '.lan-media-screen .lan-media-info--top{top:3.5em;bottom:auto}',
       '.lan-media-screen .lan-media-info--bottom{top:auto;bottom:.65em}',
       '.lan-media-screen .lan-media-info--cloud{right:auto;bottom:auto;transform:none;transition:none}',
-      '@media screen and (min-width:821px){.lan-media-explorer .lan-media-info--top{right:33%}}',
+      '@media screen and (min-width:821px){.lan-media-explorer .lan-media-info--top,.lan-media-explorer .lan-media-info--bottom{right:33%}}',
       '.lan-media-info--top .lan-media-info__rows,.lan-media-info--bottom .lan-media-info__rows{display:flex;flex-wrap:wrap}',
       '.lan-media-info--top .lan-media-info__line,.lan-media-info--bottom .lan-media-info__line{display:block;box-sizing:border-box;width:50%;padding:.3em .75em .3em 0}',
       '.lan-media-info--top .lan-media-info__label,.lan-media-info--bottom .lan-media-info__label{margin-right:.6em}',
@@ -1058,11 +1140,12 @@
       positionCloud();
     }
 
-    function scheduleMediaInfo(entry) {
+    function scheduleMediaInfo(entry, onDwell) {
       clearMediaInfo();
       var ticket = mediaRequestId;
       mediaTimer = setTimeout(function () {
         mediaTimer = null;
+        onDwell();
         if (!mediaInfoApiKey) {
           showMediaInfo(entry.name, ['Для получения характеристик укажи ключ MediaInfo в «Дополнительных параметрах»']);
           return;
@@ -1191,13 +1274,18 @@
           playFile({ name: entry.name, parentPath: path }, videoPlaylist);
         });
         var fileEntry = { name: entry.name, parentPath: path };
+        var task = { card: card, entry: fileEntry, meta: null };
+        task.updateRating = function () {
+          if (task.meta) applyRating(card, task.meta);
+        };
+        task.lookupRating = function () {
+          if (task.meta && !applyRating(card, task.meta)) lookupKpRating(task.meta, task.updateRating);
+        };
         card.on('hover:focus', function () {
-          scheduleMediaInfo(fileEntry);
+          task.updateRating();
+          scheduleMediaInfo(fileEntry, task.lookupRating);
         });
-        fileCards.push({
-          card: card,
-          entry: fileEntry
-        });
+        fileCards.push(task);
       });
 
       if (!folders.length && !files.length) {
@@ -1211,16 +1299,24 @@
 
       var queue = fileCards.slice();
       var active = 0;
+      function loadPoster(task) {
+        var synchronous = true;
+        findPoster(task.entry, function (meta) {
+          task.meta = meta;
+          applyPoster(task.card, meta, task.entry.name.replace(/\.[^.]+$/, ''));
+          if (last === task.card[0]) {
+            updatePreview(task.card);
+            if (!mediaTimer) task.lookupRating();
+          }
+          active--;
+          if (!synchronous) nextPoster();
+        });
+        synchronous = false;
+      }
       function nextPoster() {
         while (active < 3 && queue.length) {
-          var task = queue.shift();
           active++;
-          findPoster(task.entry, function (meta) {
-            applyPoster(task.card, meta, task.entry.name.replace(/\.[^.]+$/, ''));
-            if (last === task.card[0]) updatePreview(task.card);
-            active--;
-            nextPoster();
-          });
+          loadPoster(queue.shift());
         }
       }
       nextPoster();
@@ -1468,6 +1564,21 @@
     });
   }
 
+  function editKpApiKey(showMenu) {
+    Lampa.Input.edit({
+      title: 'Ключ API Кинопоиска',
+      value: kpApiKey,
+      free: true,
+      nosave: true,
+      nomic: true,
+      password: true
+    }, function (value) {
+      kpApiKey = String(value || '').trim();
+      storageSet(KP_API_KEY_STORAGE, kpApiKey);
+      showMenu();
+    });
+  }
+
   function additionalSettings() {
     function show() {
       Lampa.Select.show({
@@ -1493,6 +1604,7 @@
           },
           { title: 'Вид медиатеки', subtitle: savedChoice(LIBRARY_STYLE_KEY, LIBRARY_STYLES).title, action: 'library_style' },
           { title: 'Положение MediaInfo', subtitle: savedChoice(MEDIA_INFO_POSITION_KEY, MEDIA_INFO_POSITIONS).title, action: 'mediainfo_position' },
+          { title: 'Ключ API Кинопоиска', subtitle: kpApiKey ? 'Ключ сохранён' : 'Используется кэш rating.js', action: 'kp_api_key' },
           { title: 'Задержка MediaInfo', subtitle: mediaInfoDelay + ' сек.', action: 'mediainfo_delay' },
           { title: 'Ключ MediaInfo API', subtitle: mediaInfoApiKey ? 'Ключ сохранён' : 'Не задан', action: 'mediainfo_key' },
           { title: 'Проверить MediaInfo', action: 'mediainfo_test' },
@@ -1512,6 +1624,8 @@
             selectAppearance('Вид медиатеки', LIBRARY_STYLE_KEY, LIBRARY_STYLES, show);
           } else if (item.action === 'mediainfo_position') {
             selectAppearance('Положение MediaInfo', MEDIA_INFO_POSITION_KEY, MEDIA_INFO_POSITIONS, show);
+          } else if (item.action === 'kp_api_key') {
+            editKpApiKey(show);
           } else if (item.action === 'mediainfo_delay') {
             editMediaInfoDelay(show);
           } else if (item.action === 'mediainfo_key') {
