@@ -11,7 +11,7 @@
     title: 'QNAP TS-462',
     routes: [
       { label: 'локальная сеть', host: 'http://192.168.1.62:8080' },
-      { label: 'внешний доступ', host: 'https://ssabros.crazedns.ru:8080', requiresHttps: true }
+      { label: 'внешний доступ', host: 'https://ssabros.crazedns.ru:444', requiresHttps: true }
     ]
   };
   var SHARE_PATH = '/Public';
