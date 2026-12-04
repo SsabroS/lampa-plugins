@@ -4,14 +4,14 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.25.4';
+  var VERSION = '0.25.5';
   var QNAP_USER = 'SsabroS';
-  // Один пункт в интерфейсе: сначала прямой LAN, внешний адрес — только резерв.
+  // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
     title: 'QNAP TS-462',
     routes: [
-      { label: 'локальная сеть', host: 'http://192.168.1.62:8080' },
-      { label: 'внешний доступ', host: 'https://ssabros.crazedns.ru:8080', requiresHttps: true }
+      { mode: 'lan', label: 'локальная сеть', host: 'http://192.168.1.62:8080' },
+      { mode: 'https', label: 'внешний доступ', host: 'https://ssabros.crazedns.ru:444', requiresHttps: true }
     ]
   };
   var SHARE_PATH = '/Public';
@@ -27,6 +27,12 @@
   var MEDIA_INFO_HOST = 'http://192.168.1.62:8787';
   var MEDIA_INFO_KEY_STORAGE = 'lan_media_ffprobe_api_key';
   var MEDIA_INFO_DELAY_KEY = 'lan_media_ffprobe_delay_seconds';
+  var CONNECTION_MODE_KEY = 'lan_media_connection_mode';
+  var CONNECTION_MODES = [
+    { value: 'auto', title: 'Автоматически' },
+    { value: 'lan', title: 'LAN' },
+    { value: 'https', title: 'HTTPS' }
+  ];
   var LIBRARY_STYLE_KEY = 'lan_media_library_style';
   var MEDIA_INFO_POSITION_KEY = 'lan_media_info_position';
   var KP_API_KEY_STORAGE = 'lan_media_kp_api_key';
@@ -69,7 +75,7 @@
     return choices.filter(function (choice) { return choice.value === saved; })[0] || choices[0];
   }
 
-  function selectAppearance(title, key, choices, showMenu) {
+  function selectChoice(title, key, choices, showMenu) {
     var current = savedChoice(key, choices);
     Lampa.Select.show({
       title: title,
@@ -78,7 +84,7 @@
       }),
       onSelect: function (item) {
         if (item && choices.some(function (choice) { return choice.value === item.value; })) {
-          if (!storageSet(key, item.value)) note('Не удалось сохранить оформление');
+          if (!storageSet(key, item.value)) note('Не удалось сохранить настройку');
         }
         showMenu();
       },
@@ -1479,8 +1485,13 @@
   }
 
   function connect(nas) {
+    var mode = savedChoice(CONNECTION_MODE_KEY, CONNECTION_MODES).value;
+    var routes = nas.routes.filter(function (route) {
+      return mode === 'auto' || route.mode === mode;
+    });
+
     function tryRoute(index, lastError) {
-      var route = nas && Array.isArray(nas.routes) ? nas.routes[index] : null;
+      var route = routes[index];
       if (!route || !route.host) {
         note('QNAP TS-462: ' + (lastError ? lastError.message : 'нет доступного адреса'));
         return;
@@ -1509,7 +1520,7 @@
             return;
           }
 
-          if (index + 1 < nas.routes.length) {
+          if (index + 1 < routes.length) {
             tryRoute(index + 1, error);
             return;
           }
@@ -1653,6 +1664,7 @@
               }
             }
           },
+          { title: 'Подключение к QNAP', subtitle: savedChoice(CONNECTION_MODE_KEY, CONNECTION_MODES).title, action: 'connection_mode' },
           { title: 'Вид медиатеки', subtitle: savedChoice(LIBRARY_STYLE_KEY, LIBRARY_STYLES).title, action: 'library_style' },
           { title: 'Положение MediaInfo', subtitle: savedChoice(MEDIA_INFO_POSITION_KEY, MEDIA_INFO_POSITIONS).title, action: 'mediainfo_position' },
           { title: 'Ключ API Кинопоиска', subtitle: kpApiKey ? 'Ключ сохранён' : 'Используется кэш rating.js', action: 'kp_api_key' },
@@ -1671,10 +1683,12 @@
               storageSet(PASSWORD_KEY, '');
             }
             show();
+          } else if (item.action === 'connection_mode') {
+            selectChoice('Подключение к QNAP', CONNECTION_MODE_KEY, CONNECTION_MODES, show);
           } else if (item.action === 'library_style') {
-            selectAppearance('Вид медиатеки', LIBRARY_STYLE_KEY, LIBRARY_STYLES, show);
+            selectChoice('Вид медиатеки', LIBRARY_STYLE_KEY, LIBRARY_STYLES, show);
           } else if (item.action === 'mediainfo_position') {
-            selectAppearance('Положение MediaInfo', MEDIA_INFO_POSITION_KEY, MEDIA_INFO_POSITIONS, show);
+            selectChoice('Положение MediaInfo', MEDIA_INFO_POSITION_KEY, MEDIA_INFO_POSITIONS, show);
           } else if (item.action === 'kp_api_key') {
             editKpApiKey(show);
           } else if (item.action === 'mediainfo_delay') {
