@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.25.5';
+  var VERSION = '0.25.6';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -114,8 +114,8 @@
     return String(storageGet(PASSWORD_KEY, '') || '') === qnapPassword;
   }
 
-  function note(message) {
-    Lampa.Noty.show(String(message), { time: 1000 });
+  function note(message, duration) {
+    Lampa.Noty.show(String(message), { time: duration || 1000 });
   }
 
   function getPassword() {
@@ -146,6 +146,17 @@
     }
     if (code && code !== message && code !== err.statusText) parts.push('код ' + code);
     return parts.join(' | ') || 'Не удалось выполнить запрос';
+  }
+
+  function qnapConnectionError(error) {
+    var message = error.message || '';
+    var status = message.match(/\bHTTP ([1-5]\d{2})\b/i);
+    if (status) return 'API вернул HTTP ' + status[1];
+    if (/timeout|timed out|тайм-аут/i.test(message)) return 'истекло время ожидания API';
+    if (/certificate|ERR_CERT|ERR_SSL|SSLHandshakeException|сертификат/i.test(message)) return 'ошибка TLS или сертификата';
+    if (/\bCORS\b|Access-Control-Allow-Origin/i.test(message)) return 'браузер заблокировал запрос (CORS)';
+    if (/Неожиданный ответ QNAP|Пустой ответ QNAP|Нет доступного HTTP-клиента Lampa/.test(message)) return message;
+    return 'сетевой запрос к API завершился ошибкой без кода HTTP';
   }
 
   function httpGet(nas, path, params, callback) {
@@ -1526,8 +1537,8 @@
           }
 
           note(route.requiresHttps
-            ? 'Не удалось подключиться к QNAP по HTTPS'
-            : 'QNAP TS-462: ' + error.message);
+            ? 'QNAP HTTPS: ' + qnapConnectionError(error)
+            : 'QNAP TS-462: ' + error.message, 8000);
           return;
         }
 
