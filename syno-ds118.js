@@ -393,11 +393,15 @@
   }
 
   function viewedPercent(timeline) {
-    if (!timeline) return 0;
+    if (!timeline) return null;
     var duration = Number(timeline.duration);
     var time = Number(timeline.time);
-    var percent = Number(timeline.percent) || (duration > 0 && time > 0 ? time / duration * 100 : 0);
-    return isFinite(percent) ? Math.round(Math.max(0, Math.min(100, percent))) : 0;
+    var percent = Number(timeline.percent);
+    var hasTime = isFinite(time) && time > 0;
+    var hasPercent = isFinite(percent) && percent > 0;
+    if (!hasTime && !hasPercent) return null;
+    if (!hasPercent) percent = isFinite(duration) && duration > 0 ? time / duration * 100 : 0;
+    return Math.round(Math.min(100, percent));
   }
 
   function installPlaybackCheckpoints() {
@@ -516,46 +520,235 @@
 
   function readBytes(url, offset, length, state) {
     return new Promise(function (resolve, reject) {
+      if (state.cancelled) {
+        reject(new Error('Чтение прервано.'));
+        return;
+      }
+
       var xhr = new XMLHttpRequest();
-      state.xhr = xhr;
       var end = offset + length - 1;
+      var timer;
+      var completed = false;
+      state.xhr = xhr;
+
       function done(error, bytes) {
-        state.xhr = null;
+        if (completed) return;
+        completed = true;
+        clearTimeout(timer);
+        if (state.xhr === xhr) state.xhr = null;
         xhr.onreadystatechange = xhr.onload = xhr.onerror = xhr.onabort = xhr.ontimeout = null;
         if (error) reject(error);
         else resolve(bytes);
       }
-      xhr.open('GET', url, true);
-      xhr.timeout = 8000;
-      xhr.responseType = 'arraybuffer';
-      xhr.setRequestHeader('Range', 'bytes=' + offset + '-' + end);
-      xhr.onreadystatechange = function () {
-        if (xhr.readyState === 2 && xhr.status && xhr.status !== 206) {
-          var error = xhr.status === 200
-            ? new Error('DSM не отдаёт видео по частям.')
-            : new Error('DSM не открыл видео для MediaInfo.');
-          done(error);
-          xhr.abort();
-        }
-      };
-      xhr.onload = function () {
-        var range = xhr.getResponseHeader('Content-Range');
-        var validRange = !range || new RegExp('^bytes ' + offset + '-' + end + '/(?:[0-9]+|\\*)$', 'i').test(range);
-        if (xhr.status !== 206 || !validRange || !xhr.response || xhr.response.byteLength !== length) {
-          done(new Error('DSM вернул неверный фрагмент видео.'));
-          return;
-        }
-        done(null, new Uint8Array(xhr.response));
-      };
-      xhr.onerror = xhr.ontimeout = function () {
-        done(new Error('Не удалось прочитать видео для MediaInfo.'));
-      };
-      xhr.onabort = function () { done(new Error('Чтение прервано.')); };
-      try {
-        xhr.send();
-      } catch (error) {
-        done(new Error('Не удалось прочитать видео для MediaInfo.'));
+
+      function fail(message, abort) {
+        done(new Error(message));
+        if (abort) xhr.abort();
       }
+
+      try {
+        xhr.open('GET', url, true);
+        xhr.responseType = 'arraybuffer';
+        xhr.setRequestHeader('Range', 'bytes=' + offset + '-' + end);
+        xhr.onreadystatechange = function () {
+          if (xhr.readyState === 2 && xhr.status && xhr.status !== 206) {
+            fail(xhr.status === 200
+              ? 'DSM не отдаёт видео по частям.'
+              : 'DSM не открыл видео для MediaInfo (HTTP ' + xhr.status + ').', true);
+          }
+        };
+        xhr.onload = function () {
+          try {
+            var range = xhr.getResponseHeader('Content-Range');
+            var validRange = !range || new RegExp('^bytes ' + offset + '-' + end + '/(?:[0-9]+|\\*)$', 'i').test(range);
+            if (xhr.status !== 206 || !validRange || !xhr.response || xhr.response.byteLength !== length) {
+              fail('DSM вернул неверный фрагмент видео.');
+              return;
+            }
+            done(null, new Uint8Array(xhr.response));
+          } catch (e) {
+            fail('Устройство не смогло прочитать ответ DSM.');
+          }
+        };
+        xhr.onerror = function () { fail('Устройство не смогло прочитать фрагмент видео с DSM.'); };
+        xhr.onabort = function () { fail('Чтение прервано.'); };
+        timer = setTimeout(function () { fail('DSM не ответил на запрос фрагмента видео.', true); }, 8000);
+        xhr.send();
+      } catch (e) {
+        fail('Не удалось запросить фрагмент видео.');
+      }
+    });
+  }
+
+  var MKV = {
+    header: 0x1A45DFA3, segment: 0x18538067, seekHead: 0x114D9B74,
+    info: 0x1549A966, tracks: 0x1654AE6B, cluster: 0x1F43B675
+  };
+
+  function ebmlVint(data, offset, limit, isId) {
+    if (offset >= limit) return null;
+    var first = data[offset];
+    var mask = 128;
+    for (var length = 1; length <= (isId ? 4 : 8); length++, mask >>= 1) {
+      if (!(first & mask)) continue;
+      if (offset + length > limit) return null;
+      var value = isId ? first : first & (mask - 1);
+      var unknownSize = !isId && value === mask - 1;
+      for (var index = 1; index < length; index++) {
+        var byte = data[offset + index];
+        value = value * 256 + byte;
+        unknownSize = unknownSize && byte === 255;
+      }
+      return { value: unknownSize ? Infinity : value, next: offset + length };
+    }
+    return null;
+  }
+
+  function ebmlEach(data, start, limit, visit) {
+    while (start < limit) {
+      var id = ebmlVint(data, start, limit, true);
+      if (!id) return;
+      var size = ebmlVint(data, id.next, limit, false);
+      if (!size) return;
+      var end = size.next + size.value;
+      var element = { id: id.value, start: size.next, end: end, complete: end <= limit };
+      if (visit(element) === false || !element.complete) return;
+      start = end;
+    }
+  }
+
+  function ebmlFields(data, parent) {
+    var fields = {};
+    if (parent && parent.complete) {
+      ebmlEach(data, parent.start, parent.end, function (item) {
+        if (item.complete && !fields[item.id]) fields[item.id] = item;
+      });
+    }
+    return fields;
+  }
+
+  function ebmlUnsigned(data, element) {
+    if (!element || !element.complete || element.end - element.start > 8) return 0;
+    var number = 0;
+    for (var i = element.start; i < element.end; i++) number = number * 256 + data[i];
+    return number;
+  }
+
+  function ebmlFloat(data, element) {
+    if (!element || !element.complete) return 0;
+    var size = element.end - element.start;
+    if (size !== 4 && size !== 8) return 0;
+    var view = new DataView(data.buffer, data.byteOffset + element.start, size);
+    return size === 4 ? view.getFloat32(0) : view.getFloat64(0);
+  }
+
+  function ebmlString(data, element) {
+    if (!element || !element.complete) return '';
+    var escaped = '';
+    var raw = '';
+    for (var i = element.start; i < Math.min(element.start + 500, element.end) && data[i]; i++) {
+      raw += String.fromCharCode(data[i]);
+      escaped += '%' + ('0' + data[i].toString(16)).slice(-2);
+    }
+    try { return decodeURIComponent(escaped); } catch (e) { return raw; }
+  }
+
+  function mkvCodec(id) {
+    var names = {
+      'V_MPEG4/ISO/AVC': 'AVC', 'V_MPEGH/ISO/HEVC': 'HEVC', V_AV1: 'AV1', V_VP8: 'VP8',
+      V_VP9: 'VP9', V_MPEG2: 'MPEG-2', A_AAC: 'AAC', A_AC3: 'AC-3', A_EAC3: 'E-AC-3',
+      A_DTS: 'DTS', A_TRUEHD: 'TrueHD', A_FLAC: 'FLAC', A_OPUS: 'Opus', A_VORBIS: 'Vorbis',
+      'A_MPEG/L3': 'MP3', 'S_TEXT/UTF8': 'UTF-8', 'S_TEXT/ASS': 'ASS', 'S_TEXT/SSA': 'SSA',
+      'S_HDMV/PGS': 'PGS', S_VOBSUB: 'VobSub'
+    };
+    return names[id] || id;
+  }
+
+  function mkvSection(data, element, result) {
+    if (!element.complete) return;
+    if (element.id === MKV.info) {
+      var fields = ebmlFields(data, element);
+      var scale = ebmlUnsigned(data, fields[0x2AD7B1]) || 1000000;
+      result.duration = ebmlFloat(data, fields[0x4489]) * scale / 1000000000;
+      result.hasInfo = true;
+    } else if (element.id === MKV.tracks) {
+      result.tracks = [];
+      ebmlEach(data, element.start, element.end, function (track) {
+        if (!track.complete || track.id !== 0xAE) return;
+        var values = ebmlFields(data, track);
+        var type = { 1: 'Video', 2: 'Audio', 17: 'Text' }[ebmlUnsigned(data, values[0x83])];
+        if (!type) return;
+        var output = {
+          '@type': type,
+          Format: mkvCodec(ebmlString(data, values[0x86])),
+          Language: ebmlString(data, values[0x22B59D]) || ebmlString(data, values[0x22B59C]),
+          Title: ebmlString(data, values[0x536E])
+        };
+        if (type === 'Video') {
+          var video = ebmlFields(data, values[0xE0]);
+          var colour = ebmlFields(data, video[0x55B0]);
+          var transfer = ebmlUnsigned(data, colour[0x55BA]);
+          var frameTime = ebmlUnsigned(data, values[0x23E383]);
+          output.Width = ebmlUnsigned(data, video[0xB0]);
+          output.Height = ebmlUnsigned(data, video[0xBA]);
+          if (frameTime) output.FrameRate = 1000000000 / frameTime;
+          output.HDR_Format = transfer === 16 ? 'HDR (PQ)' : transfer === 18 ? 'HLG' : '';
+        } else if (type === 'Audio') {
+          output.Channels = ebmlUnsigned(data, ebmlFields(data, values[0xE1])[0x9F]) || 1;
+        }
+        result.tracks.push(output);
+      });
+    } else if (element.id === MKV.seekHead) {
+      ebmlEach(data, element.start, element.end, function (seek) {
+        if (!seek.complete || seek.id !== 0x4DBB) return;
+        var location = ebmlFields(data, seek);
+        var id = ebmlUnsigned(data, location[0x53AB]);
+        if ((id === MKV.info || id === MKV.tracks) && location[0x53AC]) {
+          result.seek[id] = ebmlUnsigned(data, location[0x53AC]);
+        }
+      });
+    }
+  }
+
+  function inspectMkv(url, size, state) {
+    var prefixLength = Math.min(MEDIA_CHUNK, size);
+    return readBytes(url, 0, prefixLength, state).then(function (data) {
+      var result = { start: 0, seek: {}, duration: 0, tracks: [] };
+      ebmlEach(data, 0, data.length, function (element) {
+        if (!result.header && element.id !== MKV.header) return false;
+        if (element.id === MKV.header) result.header = true;
+        if (element.id !== MKV.segment || !result.header) return;
+        result.start = element.start;
+        ebmlEach(data, element.start, Math.min(element.end, data.length), function (item) {
+          if (item.id === MKV.cluster) return false;
+          mkvSection(data, item, result);
+        });
+        return false;
+      });
+
+      function readSection(id) {
+        var offset = result.start + result.seek[id];
+        if (!result.start || !(offset >= result.start && offset < size)) return Promise.resolve();
+        return readBytes(url, offset, Math.min(MEDIA_CHUNK, size - offset), state).then(function (chunk) {
+          ebmlEach(chunk, 0, chunk.length, function (item) {
+            if (item.id === id) mkvSection(chunk, item, result);
+            return false;
+          });
+        });
+      }
+
+      var tracks = result.tracks.length ? Promise.resolve() : readSection(MKV.tracks);
+      return tracks.then(function () {
+        if (!result.tracks.some(function (track) { return track['@type'] === 'Video'; })) return null;
+        return (result.hasInfo ? Promise.resolve() : readSection(MKV.info)).then(function () {
+          var summary = { '@type': 'General', Format: 'Matroska' };
+          if (isFinite(result.duration) && result.duration > 0) {
+            summary.Duration = result.duration;
+            summary.OverallBitRate = size * 8 / result.duration;
+          }
+          return { media: { track: [summary].concat(result.tracks) } };
+        });
+      });
     });
   }
 
@@ -570,26 +763,35 @@
       if (state.cancelled) throw new Error('Чтение прервано.');
     }
 
-    var job = (mediaQueue || Promise.resolve()).then(function () {
-      active();
-      return getMediaEngine().then(function (engine) {
+    function wasmInspect() {
+      var task = (mediaQueue || Promise.resolve()).then(function () {
         active();
-        var bytesRead = 0;
-        if (typeof engine.reset === 'function') engine.reset();
-        return engine.analyzeData(function () { return entry.size; }, function (amount, offset) {
+        return getMediaEngine().then(function (engine) {
           active();
-          var length = Math.min(amount, entry.size - offset, MEDIA_BUDGET - bytesRead);
-          // An empty chunk tells MediaInfo to finalize with the metadata it has already parsed.
-          if (length <= 0) return new Uint8Array(0);
-          bytesRead += length;
-          return readBytes(url, offset, length, state);
-        }).catch(function (error) {
-          engine.close();
-          mediaEngine = null;
-          throw error;
+          var bytesRead = 0;
+          if (typeof engine.reset === 'function') engine.reset();
+          return engine.analyzeData(function () { return entry.size; }, function (amount, offset) {
+            active();
+            var length = Math.min(amount, entry.size - offset, MEDIA_BUDGET - bytesRead);
+            // An empty chunk tells MediaInfo to finalize with the metadata it has already parsed.
+            if (length <= 0) return new Uint8Array(0);
+            bytesRead += length;
+            return readBytes(url, offset, length, state);
+          }).catch(function (error) {
+            engine.close();
+            mediaEngine = null;
+            throw error;
+          });
         });
       });
-    }).then(function (result) {
+      mediaQueue = task.catch(function () {});
+      return task;
+    }
+
+    var analysis = /\.mkv$/i.test(entry.title)
+      ? inspectMkv(url, entry.size, state).then(function (result) { return result || wasmInspect(); })
+      : wasmInspect();
+    return analysis.then(function (result) {
       active();
       var rows = describeMedia(result);
       if (!rows.length) throw new Error('В этом файле не удалось прочитать дорожки.');
@@ -597,9 +799,6 @@
       if (mediaCache.length > 40) mediaCache.shift();
       return rows;
     });
-
-    mediaQueue = job.catch(function () {});
-    return job;
   }
 
   function sizeLabel(bytes) {
@@ -711,12 +910,12 @@
 
   function matchPoster(result, parsed) {
     var wanted = normalizeTitle(parsed.query);
-    var best = { score: 0, path: '' };
+    var best = null;
     ['movie', 'tv'].forEach(function (type) {
       var group = result && result[type];
       var rows = group && Array.isArray(group.results) ? group.results : [];
       rows.forEach(function (item) {
-        if (!item || !item.poster_path) return;
+        if (!item) return;
         var titles = [item.title || item.name, item.original_title || item.original_name].map(normalizeTitle);
         var exact = titles.indexOf(wanted) !== -1;
         var near = wanted.length >= 4 && titles.some(function (title) {
@@ -724,23 +923,30 @@
             (' ' + wanted + ' ').indexOf(' ' + title + ' ') >= 0);
         });
         if (!exact && !near) return;
-        var score = (exact ? 20 : 10) + (type === parsed.type ? 5 : 0);
+        var score = (exact ? 20 : 10) + (type === parsed.type ? 5 : 0) + (item.poster_path ? 2 : 0);
         var year = String(item.release_date || item.first_air_date || '').slice(0, 4);
         if (parsed.year && year) score += year === parsed.year ? 12 : -8;
-        if (score > best.score) best = { score: score, path: item.poster_path };
+        if (!best || score > best.score) {
+          best = { score: score, path: item.poster_path || '', kp: validRating(item.kp_rating || item.kinopoisk_rating), tmdb: validRating(item.vote_average) };
+        }
       });
     });
-    return best.path;
+    return best;
+  }
+
+  function validRating(value) {
+    var score = Number(value);
+    return isFinite(score) && score > 0 && score <= 10 ? score : 0;
   }
 
   function findPoster(entry, callback) {
     if (!Lampa.Api || typeof Lampa.Api.img !== 'function') {
-      callback('');
+      callback(null);
       return;
     }
     var parsed = cleanMediaName(entry.title, entry.path);
     if (!normalizeTitle(parsed.query)) {
-      callback('');
+      callback(null);
       return;
     }
     if (!posterCache) {
@@ -749,8 +955,9 @@
     }
     var key = [parsed.type, normalizeTitle(parsed.query), parsed.year].join('|');
     var cached = posterCache[key];
-    if (cached && Date.now() - cached.savedAt < (cached.path ? 2592000000 : 1200000)) {
-      callback(cached.path);
+    if (cached && Object.prototype.hasOwnProperty.call(cached, 'meta') &&
+        Date.now() - cached.savedAt < (cached.meta ? 2592000000 : 1200000)) {
+      callback(cached.meta);
       return;
     }
     if (posterRequests[key]) {
@@ -760,21 +967,21 @@
 
     posterRequests[key] = [callback];
     var done = false;
-    var timer = setTimeout(function () { finish(''); }, 9500);
-    function finish(path) {
+    var timer = setTimeout(function () { finish(null); }, 9500);
+    function finish(meta) {
       if (done) return;
       done = true;
       clearTimeout(timer);
       var callbacks = posterRequests[key];
       delete posterRequests[key];
-      posterCache[key] = { path: path, savedAt: Date.now() };
+      posterCache[key] = { meta: meta, savedAt: Date.now() };
       var keys = Object.keys(posterCache);
       if (keys.length > 250) {
         keys.sort(function (left, right) { return posterCache[left].savedAt - posterCache[right].savedAt; });
         keys.slice(0, keys.length - 250).forEach(function (old) { delete posterCache[old]; });
       }
       try { Lampa.Storage.set(POSTER_KEY, posterCache); } catch (e) {}
-      callbacks.forEach(function (notify) { notify(path); });
+      callbacks.forEach(function (notify) { notify(meta); });
     }
 
     try {
@@ -784,14 +991,14 @@
           var grouped = {};
           grouped[parsed.type] = result;
           finish(matchPoster(grouped, parsed));
-        }, function () { finish(''); }, { life: 60 * 24 });
+        }, function () { finish(null); }, { life: 60 * 24 });
       } else if (typeof Lampa.Api.search === 'function') {
         Lampa.Api.search({ query: parsed.query }, function (result) { finish(matchPoster(result, parsed)); });
       } else {
-        finish('');
+        finish(null);
       }
     } catch (e) {
-      finish('');
+      finish(null);
     }
   }
 
@@ -828,7 +1035,10 @@
       '.syno-ds118__icon svg{display:block;width:100%;height:100%}',
       '.syno-ds118__title{display:block;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-height:2.5em;word-wrap:break-word;line-height:1.25;font-size:.85em}',
       '.syno-ds118__action .syno-ds118__title{display:inline-block;vertical-align:middle;margin:0;line-height:1.15;font-size:1em;max-height:none}',
-      '.syno-ds118__progress{display:block;margin:0 .55em .45em;height:.21em;border-radius:1em;background:#45526d;overflow:hidden}',
+      '.syno-ds118__rating{position:absolute;z-index:1;top:.42em;left:.42em;padding:.24em .42em;border-radius:.32em;background:#101b30;color:#f2f7ff;font-size:.68em;font-weight:700;line-height:1.15}',
+      '.syno-ds118__progress-slot{box-sizing:border-box;height:.66em;padding:0 .55em .45em}',
+      '.syno-ds118__progress{display:none;height:.21em;border-radius:1em;background:#45526d;overflow:hidden}',
+      '.syno-ds118__progress.is-started{display:block}',
       '.syno-ds118__watched{display:block;width:0;height:100%;background:#94dcff}',
       '.syno-ds118__status{padding:.6em .38em;color:#b9c8d9;font-size:.88em}',
       '.syno-ds118__info{display:none;position:absolute;top:3.65em;right:.8em;box-sizing:border-box;width:calc(30% - 1em);max-height:calc(100% - 4.4em);overflow:auto;padding:.85em;background:#172538;border:1px solid #30445e;border-radius:.6em}',
@@ -879,6 +1089,7 @@
       infoTimer = null;
       if (activeProbe) {
         activeProbe.cancelled = true;
+        clearTimeout(activeProbe.deadline);
         if (activeProbe.xhr) activeProbe.xhr.abort();
         activeProbe = null;
       }
@@ -914,20 +1125,35 @@
       var size = sizeLabel(entry.size);
       if (size) basic.push(['Размер', size]);
       var position = timelineFor(entry);
-      if (position && viewedPercent(position)) {
+      var progress = viewedPercent(position);
+      if (progress !== null) {
         basic.push(['Просмотрено', [durationLabel(position.time), durationLabel(position.duration)].filter(Boolean).join(' / ') ||
-          viewedPercent(position) + '%']);
+          progress + '%']);
       }
       var probe = { cancelled: false, xhr: null };
       activeProbe = probe;
       showInfo(entry, basic, '');
       infoTimer = setTimeout(function () {
         showInfo(entry, basic, 'Читаю характеристики…');
-        inspectMedia(entry, probe).then(function (rows) {
-          if (!probe.cancelled) showInfo(entry, basic.concat(rows), '');
-        }, function (error) {
-          if (!probe.cancelled) showInfo(entry, basic, error.message);
-        });
+        probe.deadline = setTimeout(function () {
+          probe.cancelled = true;
+          if (probe.xhr) probe.xhr.abort();
+          showInfo(entry, basic, 'MediaInfo не успел прочитать характеристики.');
+        }, 16000);
+
+        function failed(error) {
+          clearTimeout(probe.deadline);
+          if (!probe.cancelled) showInfo(entry, basic, error.message || 'Не удалось прочитать характеристики.');
+        }
+
+        try {
+          inspectMedia(entry, probe).then(function (rows) {
+            clearTimeout(probe.deadline);
+            if (!probe.cancelled) showInfo(entry, basic.concat(rows), '');
+          }, failed);
+        } catch (error) {
+          failed(error);
+        }
       }, mediaInfoDelay() * 1000);
     }
 
@@ -943,7 +1169,7 @@
           var bar = $('<span class="syno-ds118__progress" role="progressbar" aria-label="Просмотрено" aria-valuemin="0" aria-valuemax="100"></span>');
           var fill = $('<span class="syno-ds118__watched"></span>');
           bar.append(fill);
-          target.append(bar);
+          target.append($('<span class="syno-ds118__progress-slot"></span>').append(bar));
           fileCards.push({ entry: entry, bar: bar, fill: fill, poster: poster });
         }
       }
@@ -960,8 +1186,9 @@
     function updatePlayback() {
       fileCards.forEach(function (card) {
         var percent = viewedPercent(timelineFor(card.entry));
-        card.fill.css('width', percent + '%');
-        card.bar.attr('aria-valuenow', percent);
+        card.bar.toggleClass('is-started', percent !== null);
+        card.fill.css('width', (percent === null ? 0 : Math.max(1, percent)) + '%');
+        card.bar.attr('aria-valuenow', percent === null ? 0 : percent);
       });
     }
 
@@ -972,12 +1199,17 @@
 
       function loadPoster(card) {
         active++;
-        findPoster(card.entry, function (path) {
+        findPoster(card.entry, function (meta) {
           active--;
           if (!isCurrent()) return;
-          if (path) {
+          if (meta && (meta.kp || meta.tmdb)) {
+            card.poster.append($('<span class="syno-ds118__rating"></span>').text(
+              (meta.kp ? 'КП ' : 'TMDB ') + (meta.kp || meta.tmdb).toFixed(1)
+            ));
+          }
+          if (meta && meta.path) {
             var url;
-            try { url = Lampa.Api.img(path); } catch (e) {}
+            try { url = Lampa.Api.img(meta.path); } catch (e) {}
             if (url) {
               var image = $('<img alt="" loading="lazy" decoding="async">');
               image.on('load', function () { card.poster.addClass('is-loaded'); });
