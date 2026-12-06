@@ -8,6 +8,11 @@
 
   var TITLE = 'Syno DS118';
   var ADDRESS_KEY = 'syno_ds118_local_address';
+  var SAVE_PASSWORD_KEY = 'syno_ds118_save_password';
+  var CREDENTIAL_KEY = 'syno_ds118_credentials';
+  var INFO_ENABLED_KEY = 'syno_ds118_media_info';
+  var INFO_DELAY_KEY = 'syno_ds118_media_info_delay';
+  var INFO_DELAYS = [1, 2, 3, 5, 7, 10];
   var DEFAULT_ORIGIN = 'http://192.168.1.118:5000';
   var COMPONENT = 'syno_ds118_library';
   var VIDEO_ROOT = '/video';
@@ -20,6 +25,9 @@
   var apis;
   var session;
   var account = '';
+  var mediaEngine;
+  var mediaQueue;
+  var mediaCache = [];
   var menuItem;
   var menuObserver;
   var componentRegistered = false;
@@ -37,12 +45,42 @@
     return scheme + '://' + ip.join('.') + ':' + port;
   }
 
-  function savedOrigin() {
+  function setting(key, fallback) {
     try {
-      return normalizeOrigin(Lampa.Storage.get(ADDRESS_KEY, ''));
+      return Lampa.Storage.get(key, fallback);
     } catch (e) {
-      return '';
+      return fallback;
     }
+  }
+
+  function saveSetting(key, value) {
+    try {
+      Lampa.Storage.set(key, value);
+      return true;
+    } catch (e) {
+      Lampa.Noty.show('Не удалось сохранить настройку Syno.');
+      return false;
+    }
+  }
+
+  function savedOrigin() {
+    return normalizeOrigin(setting(ADDRESS_KEY, ''));
+  }
+
+  function rememberedLogin() {
+    if (setting(SAVE_PASSWORD_KEY, false) !== true) return null;
+    var credentials = setting(CREDENTIAL_KEY, null);
+    return credentials && credentials.origin === origin && typeof credentials.user === 'string' &&
+      credentials.user && typeof credentials.password === 'string' && credentials.password ? credentials : null;
+  }
+
+  function mediaInfoEnabled() {
+    return setting(INFO_ENABLED_KEY, true) !== false;
+  }
+
+  function mediaInfoDelay() {
+    var value = Number(setting(INFO_DELAY_KEY, 2));
+    return INFO_DELAYS.indexOf(value) === -1 ? 2 : value;
   }
 
   function editAddress(onReady) {
@@ -56,7 +94,10 @@
         origin = next;
         apis = null;
         session = null;
-        try { Lampa.Storage.set(ADDRESS_KEY, origin); } catch (e) {}
+        account = '';
+        mediaCache = [];
+        saveSetting(CREDENTIAL_KEY, '');
+        saveSetting(ADDRESS_KEY, origin);
       }
       onReady();
     });
@@ -208,7 +249,12 @@
     var seen = Object.create(null);
 
     function page(offset) {
-      var args = { folder_path: valueFor(LIST, path), offset: offset, limit: PAGE_SIZE };
+      var args = {
+        folder_path: valueFor(LIST, path),
+        additional: JSON.stringify(['size', 'time']),
+        offset: offset,
+        limit: PAGE_SIZE
+      };
 
       call(LIST, 'list', args, current, false, function (error, data) {
         if (!isCurrent()) return;
@@ -233,7 +279,14 @@
           added++;
           if (!isVideoPath(row.path) || row.path === path) return;
           if (row.isdir === true || VIDEO.test(row.name)) {
-            entries.push({ title: row.name, path: row.path, folder: row.isdir === true });
+            var additional = row.additional || {};
+            entries.push({
+              title: row.name,
+              path: row.path,
+              folder: row.isdir === true,
+              size: Number(additional.size) || 0,
+              modified: Number(additional.time && additional.time.mtime) || 0
+            });
           }
         });
         if (rows.length && !added) {
@@ -259,52 +312,359 @@
     });
   }
 
-  function signIn(onReady, onError) {
+  function signIn(isCurrent, onReady, onError) {
+    var host = origin;
+    function stillOpen() { return isCurrent() && host === origin; }
     discover(function (error) {
+      if (!stillOpen()) return;
       if (error) {
         onError(error);
         return;
       }
-      prompt('Имя пользователя DSM', account, false, function (username) {
-        username = username.trim();
-        if (!username) return;
-        prompt('Пароль DSM', '', true, function (password) {
-          function login(otp) {
-            var args = { account: username, passwd: password, session: 'FileStation', format: 'sid' };
-            if (apis[AUTH].version >= 6) args.enable_syno_token = 'yes';
-            if (otp) args.otp_code = otp;
-            call(AUTH, 'login', args, null, true, function (loginError, data) {
-              if (loginError && loginError.code === 403 && !otp) {
-                prompt('Код двухфакторной проверки DSM', '', true, function (code) {
-                  if (code.trim()) login(code.trim());
-                });
-                return;
-              }
-              password = '';
-              if (loginError || !data || typeof data.sid !== 'string' || !data.sid) {
-                onError(loginError || new Error('DSM не выдал сессию File Station.'));
-                return;
-              }
-              account = username;
-              session = { sid: data.sid, token: data.synotoken || '' };
-              onReady();
-            });
-          }
-          login('');
+      var saved = rememberedLogin();
+      if (saved) {
+        authenticate(saved.user, saved.password, '');
+      } else {
+        prompt('Имя пользователя DSM', account, false, function (username) {
+          username = username.trim();
+          if (!username || !stillOpen()) return;
+          prompt('Пароль DSM', '', true, function (password) {
+            authenticate(username, password, '');
+          });
         });
-      });
+      }
     });
+
+    function authenticate(username, password, otp) {
+      if (!stillOpen()) return;
+      var args = { account: username, passwd: password, session: 'FileStation', format: 'sid' };
+      if (apis[AUTH].version >= 6) args.enable_syno_token = 'yes';
+      if (otp) args.otp_code = otp;
+      call(AUTH, 'login', args, null, true, function (error, data) {
+        if (!stillOpen()) return;
+        if (error && error.code === 403 && !otp) {
+          prompt('Код двухфакторной проверки DSM', '', true, function (code) {
+            if (code.trim()) authenticate(username, password, code.trim());
+          });
+          return;
+        }
+        if (error || !data || typeof data.sid !== 'string' || !data.sid) {
+          if (error && error.code === 400 && rememberedLogin()) saveSetting(CREDENTIAL_KEY, '');
+          onError(error || new Error('DSM не выдал сессию File Station.'));
+          return;
+        }
+        account = username;
+        session = { sid: data.sid, token: data.synotoken || '' };
+        if (setting(SAVE_PASSWORD_KEY, false) === true) {
+          saveSetting(CREDENTIAL_KEY, { origin: origin, user: username, password: password });
+        }
+        onReady();
+      });
+    }
   }
 
-  function play(entry) {
-    if (!session || !isVideoPath(entry.path) || entry.path === VIDEO_ROOT) return;
+  function changeAccount() {
+    var current = session;
+    session = null;
+    mediaCache = [];
+    saveSetting(CREDENTIAL_KEY, '');
+    if (current) {
+      call(AUTH, 'logout', { session: 'FileStation' }, current, true, function () {});
+    }
+  }
+
+  function videoTitle(entry) {
+    return entry.title.replace(/\.[^.]+$/, '');
+  }
+
+  function mediaUrl(entry) {
+    if (!session || !isVideoPath(entry.path) || entry.path === VIDEO_ROOT) return '';
     var params = parameters(DOWNLOAD, 'download', {
       path: JSON.stringify([entry.path]),
       mode: valueFor(DOWNLOAD, 'open')
     }, session);
-    var title = entry.title.replace(/\.[^.]+$/, '');
-    var url = origin + '/webapi/' + apis[DOWNLOAD].path + '?' + encode(params);
-    Lampa.Player.play({ title: title, url: url });
+    return origin + '/webapi/' + apis[DOWNLOAD].path + '?' + encode(params);
+  }
+
+  function timelineFor(entry) {
+    if (!Lampa.Timeline || typeof Lampa.Timeline.view !== 'function' ||
+        !Lampa.Utils || typeof Lampa.Utils.hash !== 'function') return null;
+    return Lampa.Timeline.view(Lampa.Utils.hash('syno-ds118|' + origin + '|' + entry.path));
+  }
+
+  function viewedPercent(timeline) {
+    if (!timeline) return 0;
+    var duration = Number(timeline.duration);
+    var time = Number(timeline.time);
+    var percent = Number(timeline.percent) || (duration > 0 && time > 0 ? time / duration * 100 : 0);
+    return isFinite(percent) ? Math.round(Math.max(0, Math.min(100, percent))) : 0;
+  }
+
+  function installPlaybackCheckpoints() {
+    var events = Lampa.Player && Lampa.Player.listener;
+    if (!events || typeof events.follow !== 'function' || window.__syno_ds118_checkpoints) return;
+    window.__syno_ds118_checkpoints = true;
+
+    var timeline = null;
+    var timer = null;
+    var savedTime = 0;
+    var savedPercent = 0;
+
+    function save() {
+      if (!timeline || timeline.waiting_for_user || timeline.stop_recording) return;
+      var time = Number(timeline.time);
+      var duration = Number(timeline.duration);
+      var percent = Number(timeline.percent);
+      if (!isFinite(time) || time <= 0 || !isFinite(duration) || duration <= 0 ||
+          !isFinite(percent) || (time === savedTime && percent === savedPercent)) return;
+      try {
+        timeline.handler(percent, time, duration);
+      } catch (e) {
+        return;
+      }
+      savedTime = time;
+      savedPercent = percent;
+    }
+
+    function stop() {
+      save();
+      clearInterval(timer);
+      timer = null;
+      timeline = null;
+    }
+
+    events.follow('start', function (event) {
+      stop();
+      var item = event && (event.data || event);
+      if (!item || !item.synoDs118Playback || !item.timeline || typeof item.timeline.handler !== 'function') return;
+      timeline = item.timeline;
+      savedTime = Number(timeline.time) || 0;
+      savedPercent = Number(timeline.percent) || 0;
+      timer = setInterval(save, 10000);
+    });
+    events.follow('destroy', stop);
+    events.follow('close', stop);
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden || document.visibilityState === 'hidden') save();
+    });
+    window.addEventListener('pagehide', save);
+  }
+
+  function play(entry) {
+    var url = mediaUrl(entry);
+    if (!url) return;
+    var video = { title: videoTitle(entry), url: url, synoDs118Playback: true };
+    var timeline = timelineFor(entry);
+    if (timeline) video.timeline = timeline;
+    Lampa.Player.play(video);
+  }
+
+  var MEDIA_CDN = 'https://cdn.jsdelivr.net/npm/mediainfo.js@0.1.9/dist/';
+  var MEDIA_CHUNK = 256 * 1024;
+  var MEDIA_BUDGET = 8 * 1024 * 1024;
+
+  function getMediaEngine() {
+    if (!mediaEngine) {
+      mediaEngine = new Promise(function (resolve, reject) {
+        if (!window.WebAssembly) {
+          reject(new Error('На этом устройстве MediaInfo недоступен.'));
+          return;
+        }
+        var script = document.createElement('script');
+        var timer = setTimeout(function () {
+          script.onload = script.onerror = null;
+          if (script.parentNode) script.parentNode.removeChild(script);
+          reject(new Error('MediaInfo не загрузился.'));
+        }, 15000);
+        script.src = MEDIA_CDN + 'mediainfo.min.js';
+        script.integrity = 'sha384-3wBBR+m3qqdyYlhfLgnRhgNYCru/D/B3R1Jrd2kVFKGUdstcvRDnT7mXpHNiApAj';
+        script.crossOrigin = 'anonymous';
+        script.onload = function () {
+          var factory = window.MediaInfo;
+          if (typeof factory !== 'function') {
+            clearTimeout(timer);
+            reject(new Error('MediaInfo не загрузился.'));
+            return;
+          }
+          Promise.resolve().then(function () {
+            return factory({
+              format: 'object',
+              chunkSize: MEDIA_CHUNK,
+              coverData: false,
+              locateFile: function () { return MEDIA_CDN + 'MediaInfoModule.wasm'; }
+            });
+          }).then(function (engine) {
+            clearTimeout(timer);
+            resolve(engine);
+          }, function () {
+            clearTimeout(timer);
+            reject(new Error('Не удалось запустить MediaInfo на этом устройстве.'));
+          });
+        };
+        script.onerror = function () {
+          clearTimeout(timer);
+          reject(new Error('Не удалось загрузить MediaInfo.'));
+        };
+        document.head.appendChild(script);
+      }).catch(function (error) {
+        mediaEngine = null;
+        throw error;
+      });
+    }
+    return mediaEngine;
+  }
+
+  function readBytes(url, offset, length, state) {
+    return new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      state.xhr = xhr;
+      var end = offset + length - 1;
+      function done(error, bytes) {
+        state.xhr = null;
+        xhr.onreadystatechange = xhr.onload = xhr.onerror = xhr.onabort = xhr.ontimeout = null;
+        if (error) reject(error);
+        else resolve(bytes);
+      }
+      xhr.open('GET', url, true);
+      xhr.timeout = 8000;
+      xhr.responseType = 'arraybuffer';
+      xhr.setRequestHeader('Range', 'bytes=' + offset + '-' + end);
+      xhr.onreadystatechange = function () {
+        if (xhr.readyState === 2 && xhr.status && xhr.status !== 206) {
+          var error = xhr.status === 200
+            ? new Error('DSM не отдаёт видео по частям.')
+            : new Error('DSM не открыл видео для MediaInfo.');
+          done(error);
+          xhr.abort();
+        }
+      };
+      xhr.onload = function () {
+        var range = xhr.getResponseHeader('Content-Range');
+        var validRange = !range || new RegExp('^bytes ' + offset + '-' + end + '/(?:[0-9]+|\\*)$', 'i').test(range);
+        if (xhr.status !== 206 || !validRange || !xhr.response || xhr.response.byteLength !== length) {
+          done(new Error('DSM вернул неверный фрагмент видео.'));
+          return;
+        }
+        done(null, new Uint8Array(xhr.response));
+      };
+      xhr.onerror = xhr.ontimeout = function () {
+        done(new Error('Не удалось прочитать видео для MediaInfo.'));
+      };
+      xhr.onabort = function () { done(new Error('Чтение прервано.')); };
+      try {
+        xhr.send();
+      } catch (error) {
+        done(new Error('Не удалось прочитать видео для MediaInfo.'));
+      }
+    });
+  }
+
+  function inspectMedia(entry, state) {
+    var url = mediaUrl(entry);
+    var cacheKey = [origin, entry.path, entry.size, entry.modified].join('|');
+    if (!url || !entry.size) return Promise.reject(new Error('DSM не сообщил размер видео.'));
+    var cached = mediaCache.filter(function (item) { return item.key === cacheKey; })[0];
+    if (cached) return Promise.resolve(cached.rows);
+
+    function active() {
+      if (state.cancelled) throw new Error('Чтение прервано.');
+    }
+
+    var job = (mediaQueue || Promise.resolve()).then(function () {
+      active();
+      return getMediaEngine().then(function (engine) {
+        active();
+        var bytesRead = 0;
+        if (typeof engine.reset === 'function') engine.reset();
+        return engine.analyzeData(function () { return entry.size; }, function (amount, offset) {
+          active();
+          var length = Math.min(amount, entry.size - offset);
+          if (length <= 0) return new Uint8Array(0);
+          bytesRead += length;
+          if (bytesRead > MEDIA_BUDGET) throw new Error('Не удалось прочитать характеристики в пределах лимита.');
+          return readBytes(url, offset, length, state);
+        }).catch(function (error) {
+          engine.close();
+          mediaEngine = null;
+          throw error;
+        });
+      });
+    }).then(function (result) {
+      active();
+      var rows = describeMedia(result);
+      if (!rows.length) throw new Error('В этом файле не удалось прочитать дорожки.');
+      mediaCache.push({ key: cacheKey, rows: rows });
+      if (mediaCache.length > 40) mediaCache.shift();
+      return rows;
+    });
+
+    mediaQueue = job.catch(function () {});
+    return job;
+  }
+
+  function sizeLabel(bytes) {
+    if (!bytes) return '';
+    if (bytes >= 1073741824) return (bytes / 1073741824).toFixed(2) + ' ГБ';
+    if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + ' МБ';
+    return (bytes / 1024).toFixed(1) + ' КБ';
+  }
+
+  function durationLabel(value) {
+    var seconds = Math.round(Number(value));
+    if (!(seconds > 0) || !isFinite(seconds)) return '';
+    var parts = [Math.floor(seconds / 60) % 60, seconds % 60].map(function (n) {
+      return ('0' + n).slice(-2);
+    });
+    if (seconds >= 3600) parts.unshift(Math.floor(seconds / 3600));
+    return parts.join(':');
+  }
+
+  function bitrateLabel(value) {
+    var rate = Number(value);
+    if (!(rate > 0) || !isFinite(rate)) return '';
+    return rate >= 1000000 ? (rate / 1000000).toFixed(1) + ' Мбит/с' : Math.round(rate / 1000) + ' кбит/с';
+  }
+
+  function describeMedia(result) {
+    var tracks = result && result.media && result.media.track;
+    if (!Array.isArray(tracks)) return [];
+    var rows = [];
+    var audio = 0;
+    var subtitles = 0;
+    function add(label, values) {
+      var text = values.filter(Boolean).join(' · ');
+      if (text) rows.push([label, text]);
+    }
+    tracks.forEach(function (track) {
+      switch (track['@type']) {
+        case 'General':
+          add('Файл', [track.Format, durationLabel(track.Duration), bitrateLabel(track.OverallBitRate)]);
+          break;
+        case 'Video':
+          var dimensions = track.Width && track.Height ? track.Width + '×' + track.Height : '';
+          var fps = Number(track.FrameRate);
+          add('Видео', [
+            dimensions, track.Format, track.Format_Profile,
+            fps > 0 ? String(Math.round(fps * 100) / 100) + ' к/с' : '',
+            track.HDR_Format_Commercial || track.HDR_Format, bitrateLabel(track.BitRate)
+          ]);
+          break;
+        case 'Audio':
+          audio++;
+          if (audio <= 4) add('Аудио ' + audio, [
+            track.Language, track.Format_Commercial_IfAny || track.Format,
+            track.Channels ? track.Channels + ' кан.' : '', track.Title, bitrateLabel(track.BitRate)
+          ]);
+          break;
+        case 'Text':
+          subtitles++;
+          if (subtitles <= 4) add('Субтитры ' + subtitles, [track.Language, track.Format, track.Title]);
+          break;
+      }
+    });
+    if (audio > 4) rows.push(['Аудио', 'Ещё дорожек: ' + (audio - 4)]);
+    if (subtitles > 4) rows.push(['Субтитры', 'Ещё дорожек: ' + (subtitles - 4)]);
+    return rows;
   }
 
   function addStyles() {
@@ -312,14 +672,37 @@
     var style = document.createElement('style');
     style.id = 'syno-ds118-css';
     style.textContent = [
-      '.syno-ds118{height:100%;overflow:hidden;color:#f2f5fa}',
-      '.syno-ds118__head{padding:1em 1.2em;border-bottom:1px solid rgba(255,255,255,.17);font-size:1.15em;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-      '.syno-ds118__body{padding:.75em 1.2em 2em}',
-      '.syno-ds118__row{display:flex;align-items:center;gap:.8em;min-height:2.8em;margin:.3em .14em;padding:.42em .7em;border-radius:.5em;background:rgba(255,255,255,.075)}',
-      '.syno-ds118__row.focus{background:#16425e;box-shadow:0 0 0 .12em #a3e3ff}',
-      '.syno-ds118__icon{flex:0 0 1.45em;color:#a3e3ff}.syno-ds118__icon svg{display:block;width:100%}',
-      '.syno-ds118__title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-      '.syno-ds118__status{padding:.6em .7em;color:#c1cbd4}'
+      '.syno-ds118{height:100%;overflow:hidden;background:#0e1621;color:#eef3f8}',
+      '.syno-ds118__head{padding:.85em 1.15em;border-bottom:1px solid #253347;font-size:1.14em;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.syno-ds118__layout{display:flex;align-items:flex-start;position:relative}',
+      '.syno-ds118__main{flex:1 1 auto;min-width:0;overflow:hidden}',
+      '.syno-ds118__body{padding:.65em 1em 2em}',
+      '.syno-ds118__actions{display:flex;flex-wrap:wrap;margin:0 .26em .55em}',
+      '.syno-ds118__action{display:flex;align-items:center;gap:.45em;margin:.2em .45em .2em 0;padding:.45em .72em;border-radius:.45em;background:#23344a;font-size:.82em;min-height:2.25em;box-sizing:border-box}',
+      '.syno-ds118__action .syno-ds118__icon{width:.95em}',
+      '.syno-ds118__section{margin:.6em .35em .45em;color:#b9c8d9;font-size:.85em;font-weight:600}',
+      '.syno-ds118__tiles{display:flex;flex-wrap:wrap;align-content:flex-start}',
+      '.syno-ds118__tile{width:16.666%;box-sizing:border-box;padding:.38em;min-width:0}',
+      '.syno-ds118--info .syno-ds118__tile{width:25%}',
+      '.syno-ds118__card{position:relative;box-sizing:border-box;height:5.7em;padding:.62em;border-radius:.58em;background:#1b2b3d;border:1px solid #304159;overflow:hidden}',
+      '.syno-ds118__tile--video .syno-ds118__card{background:#171f36;border-color:#303954}',
+      '.syno-ds118__tile.focus .syno-ds118__card,.syno-ds118__action.focus{background:#214b69;box-shadow:0 0 0 .13em #93dbff;color:#fff}',
+      '.syno-ds118__icon{display:block;width:1.46em;line-height:0;color:#9edbfa}',
+      '.syno-ds118__icon svg{display:block;width:100%}',
+      '.syno-ds118__title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-height:2.5em;word-break:break-word;line-height:1.25;margin-top:.44em;font-size:.85em}',
+      '.syno-ds118__action .syno-ds118__title{margin:0}',
+      '.syno-ds118__progress{position:absolute;bottom:.43em;left:.6em;right:.6em;height:.21em;border-radius:1em;background:#45526d;overflow:hidden}',
+      '.syno-ds118__watched{display:block;width:0;height:100%;background:#94dcff}',
+      '.syno-ds118__status{padding:.6em .38em;color:#b9c8d9;font-size:.88em}',
+      '.syno-ds118__info{display:none;flex:0 0 30%;box-sizing:border-box;min-width:0;max-width:25em;max-height:72vh;overflow:auto;margin:.86em .95em 0 0;padding:.85em;background:#172538;border:1px solid #30445e;border-radius:.6em}',
+      '.syno-ds118--info .syno-ds118__info{display:block}',
+      '.syno-ds118__info-label{color:#a8dafa;font-size:.77em;font-weight:700}',
+      '.syno-ds118__info-title{margin:.38em 0 .65em;font-weight:700;font-size:.96em;line-height:1.25;word-break:break-word}',
+      '.syno-ds118__info-row{display:flex;align-items:baseline;border-top:1px solid #2b3d54;padding:.34em 0;font-size:.74em;line-height:1.4;overflow-wrap:break-word}',
+      '.syno-ds118__info-key{flex:0 0 5.7em;color:#a6c8df;padding-right:.45em}',
+      '.syno-ds118__info-value{min-width:0}.syno-ds118__info-message{color:#b9c8d9;font-size:.79em;line-height:1.4;margin:.45em 0}',
+      '@media(max-width:1000px){.syno-ds118__tile{width:20%}.syno-ds118--info .syno-ds118__tile{width:33.333%}}',
+      '@media(max-width:700px){.syno-ds118__tile{width:33.333%}.syno-ds118--info .syno-ds118__tile{width:50%}.syno-ds118__info{flex-basis:43%;margin-right:.45em;padding:.55em}.syno-ds118__info-row{display:block}.syno-ds118__info-key{display:block}.syno-ds118__body{padding-left:.45em;padding-right:.45em}}'
     ].join('');
     document.head.appendChild(style);
   }
@@ -332,101 +715,265 @@
     var owner = this;
     var screen = $('<div class="syno-ds118"></div>');
     var heading = $('<div class="syno-ds118__head"></div>');
+    var layout = $('<div class="syno-ds118__layout"></div>');
+    var main = $('<div class="syno-ds118__main"></div>');
     var body = $('<div class="syno-ds118__body"></div>');
+    var info = $('<aside class="syno-ds118__info"></aside>');
     var scroll = new Lampa.Scroll({ mask: true, over: true });
     var stack = [{ title: 'video', path: VIDEO_ROOT }];
     var requestId = 0;
     var started = false;
     var last = false;
+    var fileCards = [];
+    var infoTimer = null;
+    var activeProbe;
+    var focusedFile;
 
     function status(message) {
       body.append($('<div class="syno-ds118__status"></div>').text(message));
-    }
-
-    function row(title, icon, action, path) {
-      var item = $('<div class="syno-ds118__row selector"></div>');
-      item.append($('<span class="syno-ds118__icon"></span>').html(icon));
-      item.append($('<div class="syno-ds118__title"></div>').text(title));
-      item.on('hover:focus', function () {
-        last = item[0];
-        stack[stack.length - 1].focus = path || null;
-        scroll.update(item, true);
-      });
-      item.on('hover:enter', action);
-      body.append(item);
-      return item[0];
     }
 
     function refreshFocus() {
       if (started && owner.activity) owner.activity.toggle();
     }
 
-    function showError(error) {
-      last = false;
-      body.empty();
-      status(errorMessage(error));
-      row(session ? 'Повторить' : 'Войти в DSM', ICON_SERVER, function () { load(!session); });
-      addressRow();
-      refreshFocus();
+    function cancelInfo() {
+      clearTimeout(infoTimer);
+      infoTimer = null;
+      if (activeProbe) {
+        activeProbe.cancelled = true;
+        if (activeProbe.xhr) activeProbe.xhr.abort();
+        activeProbe = null;
+      }
     }
 
-    function addressRow() {
-      row('Адрес Synology', ICON_SERVER, function () {
-        editAddress(function () {
-          stack = [{ title: 'video', path: VIDEO_ROOT }];
-          load();
-        });
+    function showInfo(entry, rows, message) {
+      info.empty();
+      info.append($('<div class="syno-ds118__info-label"></div>').text('MediaInfo'));
+      if (entry) info.append($('<div class="syno-ds118__info-title"></div>').text(videoTitle(entry)));
+      if (message) info.append($('<p class="syno-ds118__info-message"></p>').text(message));
+      rows.forEach(function (data) {
+        var line = $('<div class="syno-ds118__info-row"></div>');
+        line.append($('<span class="syno-ds118__info-key"></span>').text(data[0]));
+        line.append($('<span class="syno-ds118__info-value"></span>').text(data[1]));
+        info.append(line);
       });
+    }
+
+    function applyInfoLayout() {
+      screen.toggleClass('syno-ds118--info', mediaInfoEnabled() && fileCards.length > 0);
+    }
+
+    function focusInfo(entry) {
+      if (focusedFile === entry && activeProbe && !activeProbe.cancelled) return;
+      focusedFile = entry;
+      cancelInfo();
+      if (!mediaInfoEnabled() || !fileCards.length) return;
+      if (!entry) {
+        showInfo(null, [], 'Выбери видео, чтобы увидеть характеристики.');
+        return;
+      }
+      var basic = [];
+      var size = sizeLabel(entry.size);
+      if (size) basic.push(['Размер', size]);
+      var position = timelineFor(entry);
+      if (position && viewedPercent(position)) {
+        basic.push(['Просмотрено', [durationLabel(position.time), durationLabel(position.duration)].filter(Boolean).join(' / ') ||
+          viewedPercent(position) + '%']);
+      }
+      var probe = { cancelled: false, xhr: null };
+      activeProbe = probe;
+      showInfo(entry, basic, '');
+      infoTimer = setTimeout(function () {
+        showInfo(entry, basic, 'Читаю характеристики…');
+        inspectMedia(entry, probe).then(function (rows) {
+          if (!probe.cancelled) showInfo(entry, basic.concat(rows), '');
+        }, function (error) {
+          if (!probe.cancelled) showInfo(entry, basic, error.message);
+        });
+      }, mediaInfoDelay() * 1000);
+    }
+
+    function addSelector(item, icon, title, action, entry) {
+      var target = entry ? $('<div class="syno-ds118__card"></div>') : item;
+      target.append($('<span class="syno-ds118__icon"></span>').html(icon));
+      target.append($('<span class="syno-ds118__title"></span>').text(title));
+      if (entry) {
+        item.append(target);
+        if (!entry.folder) {
+          var bar = $('<span class="syno-ds118__progress" role="progressbar" aria-label="Просмотрено" aria-valuemin="0" aria-valuemax="100"></span>');
+          var fill = $('<span class="syno-ds118__watched"></span>');
+          bar.append(fill);
+          target.append(bar);
+          fileCards.push({ entry: entry, bar: bar, fill: fill });
+        }
+      }
+      item.on('hover:focus', function () {
+        last = item[0];
+        stack[stack.length - 1].focus = entry ? entry.path : null;
+        scroll.update(item, true);
+        focusInfo(entry && !entry.folder ? entry : null);
+      });
+      item.on('hover:enter', action);
+      return item;
+    }
+
+    function updatePlayback() {
+      fileCards.forEach(function (card) {
+        var percent = viewedPercent(timelineFor(card.entry));
+        card.fill.css('width', percent + '%');
+        card.bar.attr('aria-valuenow', percent);
+      });
+    }
+
+    function resume() {
+      applyInfoLayout();
+      updatePlayback();
+      Lampa.Controller.toggle('content');
+    }
+
+    function openSettings() {
+      function editDelay() {
+        Lampa.Select.show({
+          title: 'Задержка MediaInfo',
+          items: INFO_DELAYS.map(function (seconds) {
+            return { title: seconds + ' сек.', selected: seconds === mediaInfoDelay(), seconds: seconds };
+          }),
+          onSelect: function (item) {
+            if (INFO_DELAYS.indexOf(item.seconds) !== -1) saveSetting(INFO_DELAY_KEY, item.seconds);
+            openSettings();
+          },
+          onBack: openSettings
+        });
+      }
+
+      Lampa.Select.show({
+        title: TITLE + ' — настройки',
+        items: [
+          {
+            title: 'Сохранять пароль',
+            checkbox: true,
+            checked: setting(SAVE_PASSWORD_KEY, false) === true,
+            onCheck: function (item) {
+              if (!item.checked && !saveSetting(CREDENTIAL_KEY, '')) return;
+              if (saveSetting(SAVE_PASSWORD_KEY, !!item.checked) && item.checked && !rememberedLogin()) {
+                Lampa.Noty.show('Пароль сохранится после следующего входа в DSM.');
+              }
+            }
+          },
+          {
+            title: 'Показывать MediaInfo',
+            checkbox: true,
+            checked: mediaInfoEnabled(),
+            onCheck: function (item) { saveSetting(INFO_ENABLED_KEY, !!item.checked); }
+          },
+          { title: 'Задержка MediaInfo', subtitle: mediaInfoDelay() + ' сек.', action: editDelay },
+          { title: 'Адрес Synology', subtitle: origin, action: function () {
+            editAddress(function () {
+              stack = [{ title: 'video', path: VIDEO_ROOT }];
+              load();
+              resume();
+            });
+          } },
+          { title: 'Сменить учётную запись', action: function () {
+            changeAccount();
+            load(true);
+            resume();
+          } }
+        ],
+        onSelect: function (item) { if (item && item.action) item.action(); },
+        onBack: resume
+      });
+    }
+
+    function action(parent, title, icon, callback) {
+      parent.append(addSelector($('<div class="syno-ds118__action selector"></div>'), icon, title, callback));
+    }
+
+    function toolbar() {
+      var tools = $('<div class="syno-ds118__actions"></div>');
+      body.append(tools);
+      if (stack.length > 1) action(tools, 'Назад', ICON_FOLDER, back);
+      action(tools, 'Настройки', ICON_SERVER, openSettings);
+      return tools;
+    }
+
+    function drawSection(title, entries, folder) {
+      if (!entries.length) return;
+      body.append($('<div class="syno-ds118__section"></div>').text(title));
+      var grid = $('<div class="syno-ds118__tiles"></div>');
+      entries.forEach(function (entry) {
+        var item = $('<div class="syno-ds118__tile selector"></div>');
+        if (!entry.folder) item.addClass('syno-ds118__tile--video');
+        addSelector(item, entry.folder ? ICON_FOLDER : ICON_PLAY, entry.folder ? entry.title : videoTitle(entry), function () {
+          if (entry.folder) {
+            stack.push({ title: entry.title, path: entry.path });
+            load();
+          } else {
+            play(entry);
+          }
+        }, entry);
+        grid.append(item);
+        if (folder.focus === entry.path || !last) last = item[0];
+      });
+      body.append(grid);
     }
 
     function load(openSignIn) {
       var id = ++requestId;
       var folder = stack[stack.length - 1];
       last = false;
+      focusedFile = null;
+      fileCards = [];
+      cancelInfo();
+      applyInfoLayout();
       body.empty();
       scroll.reset();
       heading.text([TITLE].concat(stack.map(function (part) { return part.title; })).join('  ›  '));
 
       function isCurrent() { return id === requestId; }
 
+      function failed(error) {
+        last = false;
+        body.empty();
+        var tools = toolbar();
+        action(tools, session ? 'Повторить' : 'Войти в DSM', ICON_SERVER, function () { load(!session); });
+        status(errorMessage(error));
+        refreshFocus();
+      }
+
       function read() {
         if (!isCurrent()) return;
         body.empty();
-        status('Читаю папки Synology…');
+        toolbar();
+        status('Читаю папку Synology…');
         readFolder(folder.path, isCurrent, function (error, entries) {
           if (error) {
-            showError(error);
+            failed(error);
             return;
           }
           body.empty();
-          if (stack.length > 1) row('Назад', ICON_FOLDER, back);
-          entries.forEach(function (entry) {
-            var element = row(entry.title, entry.folder ? ICON_FOLDER : ICON_PLAY, function () {
-              if (entry.folder) {
-                stack.push({ title: entry.title, path: entry.path });
-                load();
-              } else {
-                play(entry);
-              }
-            }, entry.path);
-            if (folder.focus === entry.path) last = element;
-          });
+          toolbar();
+          drawSection('Папки', entries.filter(function (entry) { return entry.folder; }), folder);
+          drawSection('Видео', entries.filter(function (entry) { return !entry.folder; }), folder);
           if (!entries.length) status('В папке нет видео или подпапок.');
-          if (!body.find('.selector').length) row('Обновить', ICON_SERVER, load);
-          if (folder.path === VIDEO_ROOT) addressRow();
+          updatePlayback();
+          applyInfoLayout();
+          showInfo(null, [], 'Выбери видео, чтобы увидеть характеристики.');
           refreshFocus();
         });
+      }
+
+      function beginSignIn() {
+        signIn(isCurrent, read, failed);
       }
 
       if (session) {
         read();
       } else {
-        status('Войди в DSM, чтобы открыть общие папки.');
-        function beginSignIn() {
-          signIn(read, function (error) { if (isCurrent()) showError(error); });
-        }
-        row('Войти в DSM', ICON_SERVER, beginSignIn);
-        addressRow();
+        var tools = toolbar();
+        action(tools, 'Войти в DSM', ICON_SERVER, beginSignIn);
+        status('Войди в DSM, чтобы открыть папку video.');
         refreshFocus();
         if (openSignIn === true) beginSignIn();
       }
@@ -443,37 +990,42 @@
 
     function move(direction) {
       var navigator = Lampa.Navigator || window.Navigator;
-      if (navigator && typeof navigator.canmove === 'function' && navigator.canmove(direction)) {
-        navigator.move(direction);
-      }
+      if (!navigator || typeof navigator.canmove !== 'function' || !navigator.canmove(direction)) return false;
+      navigator.move(direction);
+      return true;
     }
 
     this.create = function () {
-      screen.append(heading).append(scroll.render());
+      main.append(scroll.render());
+      layout.append(main).append(info);
+      screen.append(heading).append(layout);
       scroll.append(body);
       scroll.minus(heading);
-      load();
+      load(!!rememberedLogin());
       return screen;
     };
     this.start = function () {
       started = true;
+      updatePlayback();
       Lampa.Controller.add('content', {
         toggle: function () {
           Lampa.Controller.collectionSet(scroll.render());
           Lampa.Controller.collectionFocus(last || false, scroll.render());
         },
-        left: function () { Lampa.Controller.toggle('menu'); },
+        left: function () { if (!move('left')) Lampa.Controller.toggle('menu'); },
+        right: function () { move('right'); },
         up: function () { move('up'); },
         down: function () { move('down'); },
         back: back
       });
       Lampa.Controller.toggle('content');
     };
-    this.pause = function () {};
-    this.stop = function () {};
+    this.pause = function () { started = false; cancelInfo(); };
+    this.stop = this.pause;
     this.render = function () { return screen; };
     this.destroy = function () {
       requestId++;
+      cancelInfo();
       scroll.destroy();
       screen.remove();
     };
@@ -509,6 +1061,7 @@
     }
     if (!componentRegistered) {
       addStyles();
+      installPlaybackCheckpoints();
       Lampa.Component.add(COMPONENT, Browser);
       componentRegistered = true;
     }
