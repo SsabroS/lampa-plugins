@@ -1512,7 +1512,7 @@
           return;
         }
       }
-      move(direction);
+      if (!move(direction) && direction === 'up') Lampa.Controller.toggle('head');
     }
 
     this.create = function () {
