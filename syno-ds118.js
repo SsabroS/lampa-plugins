@@ -578,10 +578,10 @@
         if (typeof engine.reset === 'function') engine.reset();
         return engine.analyzeData(function () { return entry.size; }, function (amount, offset) {
           active();
-          var length = Math.min(amount, entry.size - offset);
+          var length = Math.min(amount, entry.size - offset, MEDIA_BUDGET - bytesRead);
+          // An empty chunk tells MediaInfo to finalize with the metadata it has already parsed.
           if (length <= 0) return new Uint8Array(0);
           bytesRead += length;
-          if (bytesRead > MEDIA_BUDGET) throw new Error('Не удалось прочитать характеристики в пределах лимита.');
           return readBytes(url, offset, length, state);
         }).catch(function (error) {
           engine.close();
