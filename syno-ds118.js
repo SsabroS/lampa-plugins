@@ -667,34 +667,170 @@
     return rows;
   }
 
+  var POSTER_KEY = 'syno_ds118_poster_cache';
+  var posterCache;
+  var posterRequests = Object.create(null);
+
+  function cleanMediaName(filename, path) {
+    var raw = String(filename || '').replace(/\.[^.]+$/, '');
+    var normalized = raw.replace(/[._]+/g, ' ').replace(/\s+/g, ' ').trim();
+    var tvMatch = normalized.match(/^(.*?)(?:\s|[-_.])(?:S\d{1,2}\s*E\d{1,3}|\d{1,2}x\d{1,3})\b/i);
+    var isTv = !!tvMatch || /(?:season|series|сезон|серия|сериал)/i.test(String(path || ''));
+
+    if (tvMatch && tvMatch[1]) normalized = tvMatch[1];
+
+    var yearMatch = normalized.match(/\b((?:19|20)\d{2})\b/);
+    var year = yearMatch ? yearMatch[1] : '';
+    if (yearMatch && !isTv) normalized = normalized.slice(0, yearMatch.index);
+
+    normalized = normalized
+      .replace(/\[[^\]]*\]/g, ' ')
+      .replace(/\((?!19|20)\d{2,4}\)/g, ' ')
+      .replace(/\b(?:2160p|1080p|1080i|720p|576p|480p|4k|8k|uhd|hdr10?\+?|hdr|dv|dolby[ .-]?vision|bluray|blu[ .-]?ray|bdrip|brrip|web[ .-]?dl|web[ .-]?rip|hdtv|pdtv|remux|dvdrip|x26[45]|h26[45]|hevc|avc|aac|ac3|dts(?:-hd)?|truehd|atmos|proper|repack|extended|limited|internal)\b/gi, ' ')
+      .replace(/\s+-\s+[A-Za-z0-9]{2,12}$/g, ' ')
+      .replace(/[()[\]{}]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/^[\s._-]+|[\s._-]+$/g, '')
+      .trim();
+
+    return {
+      query: normalized || raw,
+      year: year,
+      type: isTv ? 'tv' : 'movie'
+    };
+  }
+
+  function normalizeTitle(value) {
+    return String(value || '')
+      .toLowerCase()
+      .replace(/ё/g, 'е')
+      .replace(/[^\wа-яА-Я]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function matchPoster(result, parsed) {
+    var wanted = normalizeTitle(parsed.query);
+    var best = { score: 0, path: '' };
+    ['movie', 'tv'].forEach(function (type) {
+      var group = result && result[type];
+      var rows = group && Array.isArray(group.results) ? group.results : [];
+      rows.forEach(function (item) {
+        if (!item || !item.poster_path) return;
+        var titles = [item.title || item.name, item.original_title || item.original_name].map(normalizeTitle);
+        var exact = titles.indexOf(wanted) !== -1;
+        var near = wanted.length >= 4 && titles.some(function (title) {
+          return title.length >= 4 && ((' ' + title + ' ').indexOf(' ' + wanted + ' ') >= 0 ||
+            (' ' + wanted + ' ').indexOf(' ' + title + ' ') >= 0);
+        });
+        if (!exact && !near) return;
+        var score = (exact ? 20 : 10) + (type === parsed.type ? 5 : 0);
+        var year = String(item.release_date || item.first_air_date || '').slice(0, 4);
+        if (parsed.year && year) score += year === parsed.year ? 12 : -8;
+        if (score > best.score) best = { score: score, path: item.poster_path };
+      });
+    });
+    return best.path;
+  }
+
+  function findPoster(entry, callback) {
+    if (!Lampa.Api || typeof Lampa.Api.img !== 'function') {
+      callback('');
+      return;
+    }
+    var parsed = cleanMediaName(entry.title, entry.path);
+    if (!normalizeTitle(parsed.query)) {
+      callback('');
+      return;
+    }
+    if (!posterCache) {
+      posterCache = setting(POSTER_KEY, {});
+      if (!posterCache || typeof posterCache !== 'object' || Array.isArray(posterCache)) posterCache = {};
+    }
+    var key = [parsed.type, normalizeTitle(parsed.query), parsed.year].join('|');
+    var cached = posterCache[key];
+    if (cached && Date.now() - cached.savedAt < (cached.path ? 2592000000 : 1200000)) {
+      callback(cached.path);
+      return;
+    }
+    if (posterRequests[key]) {
+      posterRequests[key].push(callback);
+      return;
+    }
+
+    posterRequests[key] = [callback];
+    var done = false;
+    var timer = setTimeout(function () { finish(''); }, 9500);
+    function finish(path) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      var callbacks = posterRequests[key];
+      delete posterRequests[key];
+      posterCache[key] = { path: path, savedAt: Date.now() };
+      var keys = Object.keys(posterCache);
+      if (keys.length > 250) {
+        keys.sort(function (left, right) { return posterCache[left].savedAt - posterCache[right].savedAt; });
+        keys.slice(0, keys.length - 250).forEach(function (old) { delete posterCache[old]; });
+      }
+      try { Lampa.Storage.set(POSTER_KEY, posterCache); } catch (e) {}
+      callbacks.forEach(function (notify) { notify(path); });
+    }
+
+    try {
+      var tmdb = Lampa.Api.sources && Lampa.Api.sources.tmdb;
+      if (tmdb && typeof tmdb.get === 'function') {
+        tmdb.get('search/' + parsed.type, { query: parsed.query }, function (result) {
+          var grouped = {};
+          grouped[parsed.type] = result;
+          finish(matchPoster(grouped, parsed));
+        }, function () { finish(''); }, { life: 60 * 24 });
+      } else if (typeof Lampa.Api.search === 'function') {
+        Lampa.Api.search({ query: parsed.query }, function (result) { finish(matchPoster(result, parsed)); });
+      } else {
+        finish('');
+      }
+    } catch (e) {
+      finish('');
+    }
+  }
+
   function addStyles() {
     if (document.getElementById('syno-ds118-css')) return;
     var style = document.createElement('style');
     style.id = 'syno-ds118-css';
     style.textContent = [
-      '.syno-ds118{height:100%;overflow:hidden;background:#0e1621;color:#eef3f8}',
-      '.syno-ds118__head{padding:.85em 1.15em;border-bottom:1px solid #253347;font-size:1.14em;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-      '.syno-ds118__layout{display:flex;align-items:flex-start;position:relative}',
-      '.syno-ds118__main{flex:1 1 auto;min-width:0;overflow:hidden}',
-      '.syno-ds118__body{padding:.65em 1em 2em}',
-      '.syno-ds118__actions{display:flex;flex-wrap:wrap;margin:0 .26em .55em}',
-      '.syno-ds118__action{display:flex;align-items:center;gap:.45em;margin:.2em .45em .2em 0;padding:.45em .72em;border-radius:.45em;background:#23344a;font-size:.82em;min-height:2.25em;box-sizing:border-box}',
-      '.syno-ds118__action .syno-ds118__icon{width:.95em}',
+      '.syno-ds118{position:relative;width:100%;height:100%;overflow:hidden;background:#0e1621;color:#eef3f8}',
+      '.syno-ds118__top{position:relative;box-sizing:border-box;height:3em;border-bottom:1px solid #253347}',
+      '.syno-ds118__head{box-sizing:border-box;display:block;padding:0 13em 0 1em;line-height:2.63;font-size:1.14em;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.syno-ds118__controls{position:absolute;right:1em;top:.4em;white-space:nowrap}',
+      '.syno-ds118__scroll{box-sizing:border-box;width:100%;max-width:100%}',
+      '.syno-ds118--info .syno-ds118__scroll{width:70%;max-width:70%}',
+      '.syno-ds118__body{box-sizing:border-box;width:100%;padding:.55em .88em 2em}',
+      '.syno-ds118__actions{display:block;margin:.25em .35em .55em}',
+      '.syno-ds118__action{display:inline-block;vertical-align:middle;box-sizing:border-box;margin:0 .4em 0 0;padding:0 .7em;border-radius:.45em;background:#23344a;font-size:.82em;height:2.55em;min-height:0;max-height:2.55em;line-height:2.55em;white-space:nowrap}',
+      '.syno-ds118__controls .syno-ds118__action:last-child{margin-right:0}',
+      '.syno-ds118__action .syno-ds118__icon{display:inline-block;vertical-align:middle;width:1em;margin-right:.4em}',
       '.syno-ds118__section{margin:.6em .35em .45em;color:#b9c8d9;font-size:.85em;font-weight:600}',
-      '.syno-ds118__tiles{display:flex;flex-wrap:wrap;align-content:flex-start}',
-      '.syno-ds118__tile{width:16.666%;box-sizing:border-box;padding:.38em;min-width:0}',
+      '.syno-ds118__tiles{display:block;width:100%}',
+      '.syno-ds118__tile{display:inline-block;vertical-align:top;width:16.666%;box-sizing:border-box;padding:.38em;min-width:0}',
       '.syno-ds118--info .syno-ds118__tile{width:25%}',
       '.syno-ds118__card{position:relative;box-sizing:border-box;height:5.7em;padding:.62em;border-radius:.58em;background:#1b2b3d;border:1px solid #304159;overflow:hidden}',
-      '.syno-ds118__tile--video .syno-ds118__card{background:#171f36;border-color:#303954}',
+      '.syno-ds118__tile--video .syno-ds118__card{height:auto;padding:0;background:#171f36;border-color:#303954}',
+      '.syno-ds118__poster{position:relative;height:0;padding-bottom:132%;overflow:hidden;background:#202e48}',
+      '.syno-ds118__poster .syno-ds118__icon{position:absolute;top:50%;left:50%;width:2em;transform:translate(-50%,-50%)}',
+      '.syno-ds118__poster img{display:none;position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover}',
+      '.syno-ds118__poster.is-loaded img{display:block}',
+      '.syno-ds118__tile--video .syno-ds118__title{margin:.5em .6em .34em;min-height:2.5em}',
       '.syno-ds118__tile.focus .syno-ds118__card,.syno-ds118__action.focus{background:#214b69;box-shadow:0 0 0 .13em #93dbff;color:#fff}',
       '.syno-ds118__icon{display:block;width:1.46em;line-height:0;color:#9edbfa}',
       '.syno-ds118__icon svg{display:block;width:100%}',
       '.syno-ds118__title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-height:2.5em;word-break:break-word;line-height:1.25;margin-top:.44em;font-size:.85em}',
-      '.syno-ds118__action .syno-ds118__title{margin:0}',
-      '.syno-ds118__progress{position:absolute;bottom:.43em;left:.6em;right:.6em;height:.21em;border-radius:1em;background:#45526d;overflow:hidden}',
+      '.syno-ds118__action .syno-ds118__title{display:inline-block;vertical-align:middle;margin:0;line-height:1.15;font-size:1em;max-height:none}',
+      '.syno-ds118__progress{display:block;margin:0 .55em .45em;height:.21em;border-radius:1em;background:#45526d;overflow:hidden}',
       '.syno-ds118__watched{display:block;width:0;height:100%;background:#94dcff}',
       '.syno-ds118__status{padding:.6em .38em;color:#b9c8d9;font-size:.88em}',
-      '.syno-ds118__info{display:none;flex:0 0 30%;box-sizing:border-box;min-width:0;max-width:25em;max-height:72vh;overflow:auto;margin:.86em .95em 0 0;padding:.85em;background:#172538;border:1px solid #30445e;border-radius:.6em}',
+      '.syno-ds118__info{display:none;position:absolute;top:3.65em;right:.8em;box-sizing:border-box;width:calc(30% - 1em);max-height:calc(100% - 4.4em);overflow:auto;padding:.85em;background:#172538;border:1px solid #30445e;border-radius:.6em}',
       '.syno-ds118--info .syno-ds118__info{display:block}',
       '.syno-ds118__info-label{color:#a8dafa;font-size:.77em;font-weight:700}',
       '.syno-ds118__info-title{margin:.38em 0 .65em;font-weight:700;font-size:.96em;line-height:1.25;word-break:break-word}',
@@ -702,7 +838,7 @@
       '.syno-ds118__info-key{flex:0 0 5.7em;color:#a6c8df;padding-right:.45em}',
       '.syno-ds118__info-value{min-width:0}.syno-ds118__info-message{color:#b9c8d9;font-size:.79em;line-height:1.4;margin:.45em 0}',
       '@media(max-width:1000px){.syno-ds118__tile{width:20%}.syno-ds118--info .syno-ds118__tile{width:33.333%}}',
-      '@media(max-width:700px){.syno-ds118__tile{width:33.333%}.syno-ds118--info .syno-ds118__tile{width:50%}.syno-ds118__info{flex-basis:43%;margin-right:.45em;padding:.55em}.syno-ds118__info-row{display:block}.syno-ds118__info-key{display:block}.syno-ds118__body{padding-left:.45em;padding-right:.45em}}'
+      '@media(max-width:700px){.syno-ds118__tile{width:33.333%}.syno-ds118--info .syno-ds118__tile{width:50%}.syno-ds118--info .syno-ds118__scroll{width:57%;max-width:57%}.syno-ds118__info{width:calc(43% - .55em);right:.4em;padding:.55em}.syno-ds118__info-row{display:block}.syno-ds118__info-key{display:block}.syno-ds118__body{padding-left:.45em;padding-right:.45em}}'
     ].join('');
     document.head.appendChild(style);
   }
@@ -714,12 +850,12 @@
   function Browser() {
     var owner = this;
     var screen = $('<div class="syno-ds118"></div>');
+    var top = $('<div class="syno-ds118__top"></div>');
     var heading = $('<div class="syno-ds118__head"></div>');
-    var layout = $('<div class="syno-ds118__layout"></div>');
-    var main = $('<div class="syno-ds118__main"></div>');
+    var controls = $('<div class="syno-ds118__controls"></div>');
     var body = $('<div class="syno-ds118__body"></div>');
     var info = $('<aside class="syno-ds118__info"></aside>');
-    var scroll = new Lampa.Scroll({ mask: true, over: true });
+    var scroll = new Lampa.Scroll({ mask: true, over: true, nopadding: true });
     var stack = [{ title: 'video', path: VIDEO_ROOT }];
     var requestId = 0;
     var started = false;
@@ -796,7 +932,9 @@
 
     function addSelector(item, icon, title, action, entry) {
       var target = entry ? $('<div class="syno-ds118__card"></div>') : item;
-      target.append($('<span class="syno-ds118__icon"></span>').html(icon));
+      var glyph = $('<span class="syno-ds118__icon"></span>').html(icon);
+      var poster = entry && !entry.folder ? $('<div class="syno-ds118__poster"></div>').append(glyph) : null;
+      target.append(poster || glyph);
       target.append($('<span class="syno-ds118__title"></span>').text(title));
       if (entry) {
         item.append(target);
@@ -805,13 +943,13 @@
           var fill = $('<span class="syno-ds118__watched"></span>');
           bar.append(fill);
           target.append(bar);
-          fileCards.push({ entry: entry, bar: bar, fill: fill });
+          fileCards.push({ entry: entry, bar: bar, fill: fill, poster: poster });
         }
       }
       item.on('hover:focus', function () {
         last = item[0];
         stack[stack.length - 1].focus = entry ? entry.path : null;
-        scroll.update(item, true);
+        if (entry) scroll.update(item, true);
         focusInfo(entry && !entry.folder ? entry : null);
       });
       item.on('hover:enter', action);
@@ -824,6 +962,42 @@
         card.fill.css('width', percent + '%');
         card.bar.attr('aria-valuenow', percent);
       });
+    }
+
+    function loadPosters(isCurrent) {
+      var cards = fileCards.slice();
+      var next = 0;
+      var active = 0;
+
+      function loadPoster(card) {
+        active++;
+        findPoster(card.entry, function (path) {
+          active--;
+          if (!isCurrent()) return;
+          if (path) {
+            var url;
+            try { url = Lampa.Api.img(path); } catch (e) {}
+            if (url) {
+              var image = $('<img alt="" loading="lazy" decoding="async">');
+              image.on('load', function () { card.poster.addClass('is-loaded'); });
+              image.on('error', function () {
+                card.poster.removeClass('is-loaded');
+                image.remove();
+              });
+              card.poster.append(image);
+              image.attr('src', url);
+            }
+          }
+          if (next < cards.length) setTimeout(fill, 0);
+        });
+      }
+
+      function fill() {
+        if (!isCurrent()) return;
+        while (next < cards.length && active < 3) loadPoster(cards[next++]);
+      }
+
+      fill();
     }
 
     function resume() {
@@ -891,10 +1065,14 @@
     }
 
     function toolbar() {
+      controls.empty();
+      if (stack.length > 1) action(controls, 'Назад', ICON_FOLDER, back);
+      action(controls, 'Настройки', ICON_SERVER, openSettings);
+    }
+
+    function bodyActions() {
       var tools = $('<div class="syno-ds118__actions"></div>');
       body.append(tools);
-      if (stack.length > 1) action(tools, 'Назад', ICON_FOLDER, back);
-      action(tools, 'Настройки', ICON_SERVER, openSettings);
       return tools;
     }
 
@@ -930,13 +1108,14 @@
       body.empty();
       scroll.reset();
       heading.text([TITLE].concat(stack.map(function (part) { return part.title; })).join('  ›  '));
+      toolbar();
 
       function isCurrent() { return id === requestId; }
 
       function failed(error) {
         last = false;
         body.empty();
-        var tools = toolbar();
+        var tools = bodyActions();
         action(tools, session ? 'Повторить' : 'Войти в DSM', ICON_SERVER, function () { load(!session); });
         status(errorMessage(error));
         refreshFocus();
@@ -945,7 +1124,6 @@
       function read() {
         if (!isCurrent()) return;
         body.empty();
-        toolbar();
         status('Читаю папку Synology…');
         readFolder(folder.path, isCurrent, function (error, entries) {
           if (error) {
@@ -953,7 +1131,6 @@
             return;
           }
           body.empty();
-          toolbar();
           drawSection('Папки', entries.filter(function (entry) { return entry.folder; }), folder);
           drawSection('Видео', entries.filter(function (entry) { return !entry.folder; }), folder);
           if (!entries.length) status('В папке нет видео или подпапок.');
@@ -961,6 +1138,7 @@
           applyInfoLayout();
           showInfo(null, [], 'Выбери видео, чтобы увидеть характеристики.');
           refreshFocus();
+          loadPosters(isCurrent);
         });
       }
 
@@ -971,7 +1149,7 @@
       if (session) {
         read();
       } else {
-        var tools = toolbar();
+        var tools = bodyActions();
         action(tools, 'Войти в DSM', ICON_SERVER, beginSignIn);
         status('Войди в DSM, чтобы открыть папку video.');
         refreshFocus();
@@ -996,11 +1174,10 @@
     }
 
     this.create = function () {
-      main.append(scroll.render());
-      layout.append(main).append(info);
-      screen.append(heading).append(layout);
+      top.append(heading).append(controls);
+      screen.append(top).append(scroll.render().addClass('syno-ds118__scroll')).append(info);
       scroll.append(body);
-      scroll.minus(heading);
+      scroll.minus(top);
       load(!!rememberedLogin());
       return screen;
     };
@@ -1009,8 +1186,8 @@
       updatePlayback();
       Lampa.Controller.add('content', {
         toggle: function () {
-          Lampa.Controller.collectionSet(scroll.render());
-          Lampa.Controller.collectionFocus(last || false, scroll.render());
+          Lampa.Controller.collectionSet(screen);
+          Lampa.Controller.collectionFocus(last || false, screen);
         },
         left: function () { if (!move('left')) Lampa.Controller.toggle('menu'); },
         right: function () { move('right'); },
