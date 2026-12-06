@@ -1059,6 +1059,33 @@
   var ICON_FOLDER = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
   var ICON_PLAY = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m9 5 11 7-11 7z"/></svg>';
 
+  function adjacentRowTile(current, tiles, direction) {
+    var bounds = current.getBoundingClientRect();
+    var center = (bounds.left + bounds.right) / 2;
+    var sign = direction === 'up' ? -1 : 1;
+    var rowTolerance = 3;
+    var nearest = null;
+    var rowDistance = Infinity;
+    var columnDistance = Infinity;
+
+    for (var index = 0; index < tiles.length; index++) {
+      var tile = tiles[index];
+      if (tile === current) continue;
+      var rect = tile.getBoundingClientRect();
+      if (!(rect.width > 0 && rect.height > 0)) continue;
+      var row = (rect.top - bounds.top) * sign;
+      if (row <= rowTolerance) continue;
+      var column = Math.abs((rect.left + rect.right) / 2 - center);
+      if (row < rowDistance - rowTolerance ||
+          (Math.abs(row - rowDistance) <= rowTolerance && column < columnDistance)) {
+        nearest = tile;
+        rowDistance = row;
+        columnDistance = column;
+      }
+    }
+    return nearest;
+  }
+
   function Browser() {
     var owner = this;
     var screen = $('<div class="syno-ds118"></div>');
@@ -1339,6 +1366,17 @@
       return true;
     }
 
+    function moveVertically(direction) {
+      if (last && last.classList.contains('syno-ds118__tile') && body[0].contains(last)) {
+        var target = adjacentRowTile(last, body[0].querySelectorAll('.syno-ds118__tile.selector'), direction);
+        if (target) {
+          Lampa.Controller.collectionFocus(target, scroll.render());
+          return;
+        }
+      }
+      move(direction);
+    }
+
     this.create = function () {
       top.append(heading);
       screen.append(top).append(scroll.render().addClass('syno-ds118__scroll')).append(info);
@@ -1357,8 +1395,8 @@
         },
         left: function () { if (!move('left')) Lampa.Controller.toggle('menu'); },
         right: function () { move('right'); },
-        up: function () { move('up'); },
-        down: function () { move('down'); },
+        up: function () { moveVertically('up'); },
+        down: function () { moveVertically('down'); },
         back: back
       });
       Lampa.Controller.toggle('content');
