@@ -802,14 +802,12 @@
     style.textContent = [
       '.syno-ds118{position:relative;width:100%;height:100%;overflow:hidden;background:#0e1621;color:#eef3f8}',
       '.syno-ds118__top{position:relative;box-sizing:border-box;height:3em;border-bottom:1px solid #253347}',
-      '.syno-ds118__head{box-sizing:border-box;display:block;padding:0 13em 0 1em;line-height:2.63;font-size:1.14em;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-      '.syno-ds118__controls{position:absolute;right:1em;top:.4em;white-space:nowrap}',
+      '.syno-ds118__head{box-sizing:border-box;display:block;padding:0 1em;line-height:2.63;font-size:1.14em;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '.syno-ds118__scroll{box-sizing:border-box;width:100%;max-width:100%}',
       '.syno-ds118--info .syno-ds118__scroll{width:70%;max-width:70%}',
       '.syno-ds118__body{box-sizing:border-box;width:100%;padding:.55em .88em 2em}',
       '.syno-ds118__actions{display:block;margin:.25em .35em .55em}',
       '.syno-ds118__action{display:inline-block;vertical-align:middle;box-sizing:border-box;margin:0 .4em 0 0;padding:0 .7em;border-radius:.45em;background:#23344a;font-size:.82em;height:2.55em;min-height:0;max-height:2.55em;line-height:2.55em;white-space:nowrap}',
-      '.syno-ds118__controls .syno-ds118__action:last-child{margin-right:0}',
       '.syno-ds118__action .syno-ds118__icon{display:inline-block;vertical-align:middle;width:1em;height:1em;margin-right:.4em}',
       '.syno-ds118__section{margin:.6em .35em .45em;color:#b9c8d9;font-size:.85em;font-weight:600}',
       '.syno-ds118__tiles{display:block;width:100%}',
@@ -824,6 +822,7 @@
       '.syno-ds118__poster img{display:none;position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover}',
       '.syno-ds118__poster.is-loaded img{display:block}',
       '.syno-ds118__card .syno-ds118__title{margin:.5em .6em .45em;min-height:2.5em}',
+      '.syno-ds118__tile--folder .syno-ds118__title{text-align:center}',
       '.syno-ds118__tile.focus .syno-ds118__card,.syno-ds118__action.focus{background:#214b69;box-shadow:0 0 0 .13em #93dbff;color:#fff}',
       '.syno-ds118__icon{display:block;width:1.46em;height:1.46em;line-height:0;color:#9edbfa}',
       '.syno-ds118__icon svg{display:block;width:100%;height:100%}',
@@ -855,7 +854,6 @@
     var screen = $('<div class="syno-ds118"></div>');
     var top = $('<div class="syno-ds118__top"></div>');
     var heading = $('<div class="syno-ds118__head"></div>');
-    var controls = $('<div class="syno-ds118__controls"></div>');
     var body = $('<div class="syno-ds118__body"></div>');
     var info = $('<aside class="syno-ds118__info"></aside>');
     var scroll = new Lampa.Scroll({ mask: true, over: true, nopadding: true });
@@ -1003,74 +1001,8 @@
       fill();
     }
 
-    function resume() {
-      applyInfoLayout();
-      updatePlayback();
-      Lampa.Controller.toggle('content');
-    }
-
-    function openSettings() {
-      function editDelay() {
-        Lampa.Select.show({
-          title: 'Задержка MediaInfo',
-          items: INFO_DELAYS.map(function (seconds) {
-            return { title: seconds + ' сек.', selected: seconds === mediaInfoDelay(), seconds: seconds };
-          }),
-          onSelect: function (item) {
-            if (INFO_DELAYS.indexOf(item.seconds) !== -1) saveSetting(INFO_DELAY_KEY, item.seconds);
-            openSettings();
-          },
-          onBack: openSettings
-        });
-      }
-
-      Lampa.Select.show({
-        title: TITLE + ' — настройки',
-        items: [
-          {
-            title: 'Сохранять пароль',
-            checkbox: true,
-            checked: setting(SAVE_PASSWORD_KEY, false) === true,
-            onCheck: function (item) {
-              if (!item.checked && !saveSetting(CREDENTIAL_KEY, '')) return;
-              if (saveSetting(SAVE_PASSWORD_KEY, !!item.checked) && item.checked && !rememberedLogin()) {
-                Lampa.Noty.show('Пароль сохранится после следующего входа в DSM.');
-              }
-            }
-          },
-          {
-            title: 'Показывать MediaInfo',
-            checkbox: true,
-            checked: mediaInfoEnabled(),
-            onCheck: function (item) { saveSetting(INFO_ENABLED_KEY, !!item.checked); }
-          },
-          { title: 'Задержка MediaInfo', subtitle: mediaInfoDelay() + ' сек.', action: editDelay },
-          { title: 'Адрес Synology', subtitle: origin, action: function () {
-            editAddress(function () {
-              stack = [{ title: 'video', path: VIDEO_ROOT }];
-              load();
-              resume();
-            });
-          } },
-          { title: 'Сменить учётную запись', action: function () {
-            changeAccount();
-            load(true);
-            resume();
-          } }
-        ],
-        onSelect: function (item) { if (item && item.action) item.action(); },
-        onBack: resume
-      });
-    }
-
     function action(parent, title, icon, callback) {
       parent.append(addSelector($('<div class="syno-ds118__action selector"></div>'), icon, title, callback));
-    }
-
-    function toolbar() {
-      controls.empty();
-      if (stack.length > 1) action(controls, 'Назад', ICON_FOLDER, back);
-      action(controls, 'Настройки', ICON_SERVER, openSettings);
     }
 
     function bodyActions() {
@@ -1111,7 +1043,6 @@
       body.empty();
       scroll.reset();
       heading.text([TITLE].concat(stack.map(function (part) { return part.title; })).join('  ›  '));
-      toolbar();
 
       function isCurrent() { return id === requestId; }
 
@@ -1177,7 +1108,7 @@
     }
 
     this.create = function () {
-      top.append(heading).append(controls);
+      top.append(heading);
       screen.append(top).append(scroll.render().addClass('syno-ds118__scroll')).append(info);
       scroll.append(body);
       scroll.minus(top);
@@ -1189,8 +1120,8 @@
       updatePlayback();
       Lampa.Controller.add('content', {
         toggle: function () {
-          Lampa.Controller.collectionSet(screen);
-          Lampa.Controller.collectionFocus(last || false, screen);
+          Lampa.Controller.collectionSet(scroll.render());
+          Lampa.Controller.collectionFocus(last || false, scroll.render());
         },
         left: function () { if (!move('left')) Lampa.Controller.toggle('menu'); },
         right: function () { move('right'); },
@@ -1213,6 +1144,65 @@
 
   function openLibrary() {
     Lampa.Activity.push({ url: '', title: TITLE, component: COMPONENT, page: 1 });
+  }
+
+  function showSettings() {
+    function editDelay() {
+      Lampa.Select.show({
+        title: 'Задержка MediaInfo',
+        items: INFO_DELAYS.map(function (seconds) {
+          return { title: seconds + ' сек.', selected: seconds === mediaInfoDelay(), seconds: seconds };
+        }),
+        onSelect: function (item) {
+          if (item && INFO_DELAYS.indexOf(item.seconds) !== -1) saveSetting(INFO_DELAY_KEY, item.seconds);
+          showSettings();
+        },
+        onBack: showSettings
+      });
+    }
+
+    Lampa.Select.show({
+      title: TITLE + ' — настройки',
+      items: [
+        {
+          title: 'Сохранять пароль',
+          checkbox: true,
+          checked: setting(SAVE_PASSWORD_KEY, false) === true,
+          onCheck: function (item) {
+            if (!item.checked && !saveSetting(CREDENTIAL_KEY, '')) return;
+            if (saveSetting(SAVE_PASSWORD_KEY, !!item.checked) && item.checked && !rememberedLogin()) {
+              Lampa.Noty.show('Пароль сохранится после следующего входа в DSM.');
+            }
+          }
+        },
+        {
+          title: 'Показывать MediaInfo',
+          checkbox: true,
+          checked: mediaInfoEnabled(),
+          onCheck: function (item) { saveSetting(INFO_ENABLED_KEY, !!item.checked); }
+        },
+        { title: 'Задержка MediaInfo', subtitle: mediaInfoDelay() + ' сек.', action: editDelay },
+        { title: 'Адрес Synology', subtitle: origin, action: function () { editAddress(showSettings); } },
+        { title: 'Сменить учётную запись', action: function () {
+          changeAccount();
+          showMainMenu();
+        } }
+      ],
+      onSelect: function (item) { if (item && item.action) item.action(); },
+      onBack: showMainMenu
+    });
+  }
+
+  function showMainMenu() {
+    Lampa.Select.show({
+      title: TITLE,
+      items: [
+        { title: 'Открыть медиатеку', action: openLibrary },
+        { title: 'Настройки', action: showSettings }
+      ],
+      onSelect: function (item) { if (item && item.action) item.action(); },
+      onBack: function () { Lampa.Controller.toggle('menu'); }
+    });
   }
 
   function positionMenuItem(menu) {
@@ -1249,7 +1239,7 @@
       menuItem = $('<li class="menu__item selector syno-ds118-menu"></li>');
       menuItem.append($('<div class="menu__ico"></div>').html(ICON_SERVER));
       menuItem.append($('<div class="menu__text"></div>').text(TITLE));
-      menuItem.on('hover:enter', openLibrary);
+      menuItem.on('hover:enter', showMainMenu);
     }
     positionMenuItem(menu);
     if (!menuObserver && window.MutationObserver) {
