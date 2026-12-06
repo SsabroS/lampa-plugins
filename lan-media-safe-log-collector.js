@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.25.6';
+  var VERSION = '0.25.7';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -491,6 +491,19 @@
       }
     } catch (e) {}
     return null;
+  }
+
+  function updateWatchedProgress(view, entry) {
+    var timeline = timelineFor(entry);
+    var percent = 0;
+    if (timeline) {
+      var time = Number(timeline.time);
+      var duration = Number(timeline.duration);
+      percent = Number(timeline.percent) || (duration > 0 && time > 0 ? time / duration * 100 : 0);
+    }
+    percent = isFinite(percent) ? Math.round(Math.max(0, Math.min(100, percent))) : 0;
+    view.attr('aria-valuenow', percent);
+    view.find('.lan-media-watched').css('width', percent + '%');
   }
 
   function installPlaybackCheckpoints() {
@@ -1010,6 +1023,8 @@
       '.lan-media-grid .lan-media-folder{width:10.5%!important;flex:0 0 10.5%;padding-left:.35em;padding-right:.35em}',
       '.lan-media-grid .lan-media-folder .card__view{padding-bottom:96%!important}',
       '.lan-media-grid .card__view{border-radius:.75em;overflow:hidden;background:#141c2c;box-shadow:0 .3em 1em rgba(0,0,0,.35)}',
+      '.lan-media-grid .lan-media-progress{position:absolute;z-index:4;bottom:.38em;left:.36em;right:.36em;height:.22em;overflow:hidden;border-radius:1em;background:rgba(18,29,50,.8);box-shadow:0 0 0 1px rgba(255,255,255,.22);pointer-events:none}',
+      '.lan-media-grid .lan-media-watched{display:block;width:0;height:100%;background:#94dcff}',
       '.lan-media-grid .card__img{object-fit:cover;transition:transform .3s ease}',
       '.lan-media-grid .card__title{font-size:.88em;line-height:1.25;max-height:2.5em;overflow:hidden;color:#e6eefc;font-weight:500}',
       '.lan-media-grid .card__age{font-size:.76em;opacity:.65;color:#a0b8d8}',
@@ -1099,6 +1114,7 @@
     var body = $('<div class="category-full lan-media-grid"></div>');
     var last = false;
     var videoPlaylist = [];
+    var visibleFileCards = [];
     var drives = [];
     var libraryStyle;
 
@@ -1114,6 +1130,10 @@
       var position = savedChoice(MEDIA_INFO_POSITION_KEY, MEDIA_INFO_POSITIONS).value;
       metaPanel.addClass('lan-media-info--' + position);
       clearMediaInfo();
+    }
+
+    function refreshProgress() {
+      visibleFileCards.forEach(function (file) { updateWatchedProgress(file.view, file.entry); });
     }
 
     function updatePreview(card) {
@@ -1335,6 +1355,7 @@
       });
 
       var fileCards = [];
+      visibleFileCards = [];
       if (files.length) body.append($('<div class="lan-media-group"></div>').text('Видео'));
       files.forEach(function (entry) {
         var title = entry.name.replace(/\.[^.]+$/, '');
@@ -1342,6 +1363,10 @@
           playFile({ name: entry.name, parentPath: path }, videoPlaylist);
         });
         var fileEntry = { name: entry.name, parentPath: path };
+        var progress = $('<div class="lan-media-progress" role="progressbar" aria-label="Просмотрено" aria-valuemin="0" aria-valuemax="100"><span class="lan-media-watched"></span></div>');
+        card.find('.card__view').append(progress);
+        visibleFileCards.push({ view: progress, entry: fileEntry });
+        updateWatchedProgress(progress, fileEntry);
         var task = { card: card, entry: fileEntry, meta: null };
         task.updateRating = function () {
           if (task.meta) applyRating(card, task.meta);
@@ -1350,6 +1375,7 @@
           if (task.meta && !applyRating(card, task.meta)) lookupKpRating(task.meta, task.updateRating);
         };
         card.on('hover:focus', function () {
+          updateWatchedProgress(progress, fileEntry);
           task.updateRating();
           scheduleMediaInfo(fileEntry, task.lookupRating);
         });
@@ -1392,6 +1418,7 @@
 
     this.load = function () {
       var loadId = ++loadRequestId;
+      visibleFileCards = [];
       var current = stack[stack.length - 1];
       clearMediaInfo();
       updateHead();
@@ -1445,6 +1472,7 @@
       updateAppearance();
       Lampa.Controller.add('content', {
         toggle: function () {
+          refreshProgress();
           Lampa.Controller.collectionSet(scroll.render());
           Lampa.Controller.collectionFocus(last || false, scroll.render());
         },
