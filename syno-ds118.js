@@ -8,13 +8,14 @@
 
   var TITLE = 'Syno DS118';
   var ADDRESS_KEY = 'syno_ds118_local_address';
+  var DEFAULT_ORIGIN = 'http://192.168.1.118:5000';
   var COMPONENT = 'syno_ds118_library';
   var AUTH = 'SYNO.API.Auth';
   var LIST = 'SYNO.FileStation.List';
   var DOWNLOAD = 'SYNO.FileStation.Download';
   var VIDEO = /\.(mkv|mp4|m4v|avi|mov|mpg|mpeg|m2ts|mts|ts|wmv|webm|flv|vob|ogv|3gp)$/i;
   var PAGE_SIZE = 200;
-  var origin = savedOrigin();
+  var origin = savedOrigin() || DEFAULT_ORIGIN;
   var apis;
   var session;
   var account = '';
@@ -470,10 +471,6 @@
   }
 
   function openLibrary() {
-    if (!origin) {
-      editAddress(openLibrary);
-      return;
-    }
     Lampa.Activity.push({ url: '', title: TITLE, component: COMPONENT, page: 1 });
   }
 
