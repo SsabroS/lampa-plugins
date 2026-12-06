@@ -19,6 +19,7 @@
   var AUTH = 'SYNO.API.Auth';
   var LIST = 'SYNO.FileStation.List';
   var DOWNLOAD = 'SYNO.FileStation.Download';
+  var DELETE = 'SYNO.FileStation.Delete';
   var VIDEO = /\.(mkv|mp4|m4v|avi|mov|mpg|mpeg|m2ts|mts|ts|wmv|webm|flv|vob|ogv|3gp)$/i;
   var PAGE_SIZE = 200;
   var origin = savedOrigin() || DEFAULT_ORIGIN;
@@ -172,6 +173,13 @@
       .done(accept).fail(reject);
   }
 
+  function supportedApi(info, maximum, minimum) {
+    if (!info || !/^(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.cgi$/i.test(info.path)) return null;
+    var version = Math.min(maximum, Number(info.maxVersion));
+    if (!(version >= Math.max(minimum, Number(info.minVersion)))) return null;
+    return { path: info.path, version: version, json: info.requestFormat === 'JSON' };
+  }
+
   function discover(callback) {
     if (apis) {
       callback(null);
@@ -182,7 +190,7 @@
       api: 'SYNO.API.Info',
       version: 1,
       method: 'query',
-      query: [AUTH, LIST, DOWNLOAD].join(',')
+      query: [AUTH, LIST, DOWNLOAD, DELETE].join(',')
     }, false, function (error, data) {
       if (error) {
         callback(error);
@@ -193,15 +201,15 @@
       var required = [[AUTH, 6, 3], [LIST, 2, 1], [DOWNLOAD, 2, 2]];
       for (var index = 0; index < required.length; index++) {
         var spec = required[index];
-        var info = data && data[spec[0]];
-        var version = info && Math.min(spec[1], Number(info.maxVersion));
-        if (!info || !/^(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.cgi$/i.test(info.path) ||
-            !(version >= Math.max(spec[2], Number(info.minVersion)))) {
+        var api = supportedApi(data && data[spec[0]], spec[1], spec[2]);
+        if (!api) {
           callback(new Error('Недоступен API ' + spec[0] + '. Проверь File Station в DSM.'));
           return;
         }
-        result[spec[0]] = { path: info.path, version: version, json: info.requestFormat === 'JSON' };
+        result[spec[0]] = api;
       }
+      var deletion = supportedApi(data && data[DELETE], 2, 2);
+      if (deletion) result[DELETE] = deletion;
       apis = result;
       callback(null);
     });
@@ -371,6 +379,74 @@
     if (current) {
       call(AUTH, 'logout', { session: 'FileStation' }, current, true, function () {});
     }
+  }
+
+  function inspectDeletion(entry, current, callback) {
+    if (!current || current !== session || !apis || !apis[DELETE]) {
+      callback(new Error('Удаление недоступно в этом сеансе DSM.'));
+      return;
+    }
+    if (!entry || entry.folder || !VIDEO.test(entry.title) || !isVideoPath(entry.path) ||
+        entry.path === VIDEO_ROOT || entry.path.split('/').indexOf('#recycle') !== -1) {
+      callback(new Error('В плагине можно удалять только видеофайлы из папки video.'));
+      return;
+    }
+
+    call(LIST, 'getinfo', {
+      path: JSON.stringify([entry.path]),
+      additional: JSON.stringify(['perm', 'size', 'time'])
+    }, current, false, function (error, data) {
+      if (error) {
+        callback(error);
+        return;
+      }
+      var rows = data && Array.isArray(data.files) ? data.files : [];
+      var file = rows.filter(function (row) { return row && row.path === entry.path && row.isdir === false; })[0];
+      if (!file) {
+        callback(new Error('Видео больше не найдено. Обнови папку.'));
+        return;
+      }
+      var additional = file.additional || {};
+      var permission = additional.perm && additional.perm.acl;
+      if (!permission || permission.del !== true) {
+        callback(new Error(permission && permission.del === false
+          ? 'У этой учётной записи DSM нет права удалить файл.'
+          : 'DSM не подтвердил право удалить файл.'));
+        return;
+      }
+      callback(null, {
+        size: additional.size == null ? null : Number(additional.size),
+        modified: !additional.time || additional.time.mtime == null ? null : Number(additional.time.mtime)
+      });
+    });
+  }
+
+  function deleteConfirmedFile(entry, current, initial, isCurrent, callback) {
+    inspectDeletion(entry, current, function (error, snapshot) {
+      if (!isCurrent()) return;
+      if (error) {
+        callback(error);
+        return;
+      }
+
+      var changed = ['size', 'modified'].some(function (key) {
+        return initial[key] !== null && snapshot[key] !== null && initial[key] !== snapshot[key];
+      });
+      if (changed) {
+        callback(new Error('Файл изменился. Открой папку заново и выбери его ещё раз.'));
+        return;
+      }
+      if (current !== session) {
+        callback(new Error('Сменился сеанс DSM. Попробуй ещё раз.'));
+        return;
+      }
+      call(DELETE, 'delete', { path: JSON.stringify([entry.path]), recursive: 'false' }, current, true, callback);
+    });
+  }
+
+  function titleForDialog(value) {
+    return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
   function videoTitle(entry) {
@@ -1102,6 +1178,7 @@
     var infoTimer = null;
     var activeProbe;
     var focusedFile;
+    var pendingRemoval;
 
     function status(message) {
       body.append($('<div class="syno-ds118__status"></div>').text(message));
@@ -1184,6 +1261,61 @@
       }, mediaInfoDelay() * 1000);
     }
 
+    function confirmRemoval(entry, item) {
+      if (pendingRemoval) return;
+      var operation = { folderLoad: requestId, current: session };
+      pendingRemoval = operation;
+      cancelInfo();
+
+      function isCurrent() {
+        return pendingRemoval === operation && requestId === operation.folderLoad;
+      }
+
+      function finish(error, reload) {
+        if (!isCurrent()) return;
+        pendingRemoval = null;
+        if (error) Lampa.Noty.show(errorMessage(error));
+        if (reload) {
+          Lampa.Noty.show('Видео удалено с Synology.');
+          load();
+        }
+        Lampa.Controller.toggle('content');
+      }
+
+      inspectDeletion(entry, operation.current, function (error, initial) {
+        if (!isCurrent()) return;
+        var controller = typeof Lampa.Controller.enabled === 'function' ? Lampa.Controller.enabled() : null;
+        if (last !== item || (controller && controller.name !== 'content')) {
+          pendingRemoval = null;
+          return;
+        }
+        if (error) {
+          finish(error);
+          return;
+        }
+
+        Lampa.Select.show({
+          title: 'Удалить с Synology «' + titleForDialog(entry.title) + '»?',
+          items: [
+            { title: 'Отмена', selected: true },
+            { title: 'Удалить файл', subtitle: 'Если корзина выключена, файл не восстановить.', remove: true }
+          ],
+          onSelect: function (choice) {
+            if (!isCurrent() || operation.confirmed) return;
+            if (!choice || !choice.remove) {
+              finish();
+              return;
+            }
+            operation.confirmed = true;
+            deleteConfirmedFile(entry, operation.current, initial, isCurrent, function (removeError) {
+              finish(removeError, !removeError);
+            });
+          },
+          onBack: function () { finish(); }
+        });
+      });
+    }
+
     function addSelector(item, icon, title, action, entry) {
       var target = entry ? $('<div class="syno-ds118__card"></div>') : item;
       var glyph = $('<span class="syno-ds118__icon"></span>').html(icon);
@@ -1206,7 +1338,12 @@
         if (entry) scroll.update(item, true);
         focusInfo(entry && !entry.folder ? entry : null);
       });
-      item.on('hover:enter', action);
+      if (entry && !entry.folder) {
+        item.on('hover:long', function () { confirmRemoval(entry, item[0]); });
+      }
+      item.on('hover:enter', function () {
+        if (!pendingRemoval) action();
+      });
       return item;
     }
 
@@ -1293,6 +1430,7 @@
 
     function load(openSignIn) {
       var id = ++requestId;
+      pendingRemoval = null;
       var folder = stack[stack.length - 1];
       last = false;
       focusedFile = null;
