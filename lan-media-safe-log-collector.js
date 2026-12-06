@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__lan_media_home_media_loaded) return;
   window.__lan_media_home_media_loaded = true;
 
-  var VERSION = '0.25.8';
+  var VERSION = '0.25.9';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -395,6 +395,44 @@
     }
 
     readWithLogin(0);
+  }
+
+  function deleteVideo(nas, path, entry, isCurrent, callback) {
+    if (!entry || entry.dir !== false || !VIDEO_EXT.test(entry.name) ||
+        /[\/\\\x00-\x1f]/.test(entry.name) ||
+        (path !== SHARE_PATH && path.indexOf(SHARE_PATH + '/') !== 0) ||
+        path.split('/').some(function (part) { return part === '.' || part === '..' || /^@recycle$/i.test(part); }) ||
+        /[\\\x00-\x1f]/.test(path)) {
+      callback(new Error('Можно удалить только отдельное видео из Public.'));
+      return;
+    }
+
+    listFolder(nas, path, function (error, entries) {
+      if (!isCurrent()) return;
+      if (error) {
+        callback(new Error('Не удалось проверить файл перед удалением.'));
+        return;
+      }
+      var file = entries.filter(function (item) { return !item.dir && item.name === entry.name; })[0];
+      var session = sessions[nas.host];
+      if (!file || file.size !== entry.size || !session) {
+        callback(new Error('Файл изменился или недоступен. Обнови папку.'));
+        return;
+      }
+      httpGet(nas, '/cgi-bin/filemanager/utilRequest.cgi', {
+        func: 'delete', sid: session.sid, path: path, file_total: 1, file_name: entry.name
+      }, function (requestError, raw) {
+        var reply;
+        if (!requestError) {
+          try { reply = parseJson(raw); } catch (e) {}
+        }
+        if (reply && Number(reply.status) === 1 && (reply.success === true || reply.success === 'true')) {
+          callback(null);
+        } else {
+          callback(new Error('QNAP не подтвердил удаление. Проверь права и обнови список файлов.'));
+        }
+      });
+    });
   }
 
   function humanSize(size) {
@@ -1114,6 +1152,7 @@
     var mediaTimer = null;
     var mediaRequestId = 0;
     var loadRequestId = 0;
+    var removingFile = false;
     var scroll = new Lampa.Scroll({ mask: true, over: true });
     var body = $('<div class="category-full lan-media-grid"></div>');
     var last = false;
@@ -1319,6 +1358,50 @@
       body.append(shortcuts);
     }
 
+    function confirmDelete(entry, path) {
+      if (removingFile) return;
+      removingFile = true;
+      clearMediaInfo();
+      var loadId = loadRequestId;
+      var confirmed = false;
+      function isCurrent() { return loadId === loadRequestId; }
+
+      function close() {
+        if (!isCurrent()) return;
+        removingFile = false;
+        Lampa.Controller.toggle('content');
+      }
+
+      var title = entry.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      Lampa.Select.show({
+        title: 'Удалить с QNAP «' + title + '»?',
+        items: [
+          { title: 'Отмена', selected: true },
+          { title: 'Удалить файл', subtitle: 'Если корзина выключена, файл не восстановить.', remove: true }
+        ],
+        onBack: close,
+        onSelect: function (item) {
+          if (!isCurrent() || confirmed) return;
+          if (!item || !item.remove) {
+            close();
+            return;
+          }
+          confirmed = true;
+          deleteVideo(nas, path, entry, isCurrent, function (error) {
+            if (!isCurrent()) return;
+            if (error) {
+              note(error.message);
+              close();
+              return;
+            }
+            removingFile = false;
+            note('Видео удалено с QNAP');
+            self.load();
+          });
+        }
+      });
+    }
+
     function draw(entries, path) {
       clearMediaInfo();
       body.empty();
@@ -1364,8 +1447,9 @@
       files.forEach(function (entry) {
         var title = entry.name.replace(/\.[^.]+$/, '');
         var card = makeCard(title, mediaFallbackSvg(), 'file', function () {
-          playFile({ name: entry.name, parentPath: path }, videoPlaylist);
+          if (!removingFile) playFile({ name: entry.name, parentPath: path }, videoPlaylist);
         });
+        card.on('hover:long', function () { confirmDelete(entry, path); });
         var fileEntry = { name: entry.name, parentPath: path };
         var progress = $('<div class="lan-media-progress" role="progressbar" aria-label="Просмотрено" aria-valuemin="0" aria-valuemax="100"><span class="lan-media-watched"></span></div>');
         card.find('.card__view').after($('<div class="lan-media-progress-slot"></div>').append(progress));
@@ -1422,6 +1506,7 @@
 
     this.load = function () {
       var loadId = ++loadRequestId;
+      removingFile = false;
       visibleFileCards = [];
       var current = stack[stack.length - 1];
       clearMediaInfo();
