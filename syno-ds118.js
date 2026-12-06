@@ -10,6 +10,7 @@
   var ADDRESS_KEY = 'syno_ds118_local_address';
   var DEFAULT_ORIGIN = 'http://192.168.1.118:5000';
   var COMPONENT = 'syno_ds118_library';
+  var VIDEO_ROOT = '/video';
   var AUTH = 'SYNO.API.Auth';
   var LIST = 'SYNO.FileStation.List';
   var DOWNLOAD = 'SYNO.FileStation.Download';
@@ -191,24 +192,31 @@
     return apis[api].json ? JSON.stringify(value) : value;
   }
 
+  function isVideoPath(path) {
+    return typeof path === 'string' &&
+      (path === VIDEO_ROOT || path.indexOf(VIDEO_ROOT + '/') === 0) &&
+      !/(?:^|\/)\.{1,2}(?:\/|$)/.test(path);
+  }
+
   function readFolder(path, isCurrent, callback) {
+    if (!isVideoPath(path)) {
+      callback(new Error('Доступна только папка video.'));
+      return;
+    }
     var current = session;
-    var method = path === null ? 'list_share' : 'list';
-    var rowsKey = path === null ? 'shares' : 'files';
     var entries = [];
     var seen = Object.create(null);
 
     function page(offset) {
-      var args = { offset: offset, limit: PAGE_SIZE };
-      if (path !== null) args.folder_path = valueFor(LIST, path);
+      var args = { folder_path: valueFor(LIST, path), offset: offset, limit: PAGE_SIZE };
 
-      call(LIST, method, args, current, false, function (error, data) {
+      call(LIST, 'list', args, current, false, function (error, data) {
         if (!isCurrent()) return;
         if (error) {
           callback(error);
           return;
         }
-        var rows = data && data[rowsKey];
+        var rows = data && data.files;
         var total = data && data.total;
         var next = offset + (Array.isArray(rows) ? rows.length : 0);
         if (!Array.isArray(rows) || (data.offset != null && Number(data.offset) !== offset) ||
@@ -223,8 +231,9 @@
               typeof row.name !== 'string' || !row.name || seen[row.path]) return;
           seen[row.path] = true;
           added++;
-          if (path === null || row.isdir === true || VIDEO.test(row.name)) {
-            entries.push({ title: row.name, path: row.path, folder: path === null || row.isdir === true });
+          if (!isVideoPath(row.path) || row.path === path) return;
+          if (row.isdir === true || VIDEO.test(row.name)) {
+            entries.push({ title: row.name, path: row.path, folder: row.isdir === true });
           }
         });
         if (rows.length && !added) {
@@ -288,7 +297,7 @@
   }
 
   function play(entry) {
-    if (!session) return;
+    if (!session || !isVideoPath(entry.path) || entry.path === VIDEO_ROOT) return;
     var params = parameters(DOWNLOAD, 'download', {
       path: JSON.stringify([entry.path]),
       mode: valueFor(DOWNLOAD, 'open')
@@ -325,7 +334,7 @@
     var heading = $('<div class="syno-ds118__head"></div>');
     var body = $('<div class="syno-ds118__body"></div>');
     var scroll = new Lampa.Scroll({ mask: true, over: true });
-    var stack = [{ title: TITLE, path: null }];
+    var stack = [{ title: 'video', path: VIDEO_ROOT }];
     var requestId = 0;
     var started = false;
     var last = false;
@@ -364,7 +373,7 @@
     function addressRow() {
       row('Адрес Synology', ICON_SERVER, function () {
         editAddress(function () {
-          stack = [{ title: TITLE, path: null }];
+          stack = [{ title: 'video', path: VIDEO_ROOT }];
           load();
         });
       });
@@ -376,7 +385,7 @@
       last = false;
       body.empty();
       scroll.reset();
-      heading.text(stack.map(function (part) { return part.title; }).join('  ›  '));
+      heading.text([TITLE].concat(stack.map(function (part) { return part.title; })).join('  ›  '));
 
       function isCurrent() { return id === requestId; }
 
@@ -402,9 +411,9 @@
             }, entry.path);
             if (folder.focus === entry.path) last = element;
           });
-          if (!entries.length) status(folder.path === null ? 'Нет доступных общих папок.' : 'В папке нет видео или подпапок.');
+          if (!entries.length) status('В папке нет видео или подпапок.');
           if (!body.find('.selector').length) row('Обновить', ICON_SERVER, load);
-          if (folder.path === null) addressRow();
+          if (folder.path === VIDEO_ROOT) addressRow();
           refreshFocus();
         });
       }
