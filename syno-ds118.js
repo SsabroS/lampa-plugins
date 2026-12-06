@@ -810,22 +810,24 @@
       '.syno-ds118__actions{display:block;margin:.25em .35em .55em}',
       '.syno-ds118__action{display:inline-block;vertical-align:middle;box-sizing:border-box;margin:0 .4em 0 0;padding:0 .7em;border-radius:.45em;background:#23344a;font-size:.82em;height:2.55em;min-height:0;max-height:2.55em;line-height:2.55em;white-space:nowrap}',
       '.syno-ds118__controls .syno-ds118__action:last-child{margin-right:0}',
-      '.syno-ds118__action .syno-ds118__icon{display:inline-block;vertical-align:middle;width:1em;margin-right:.4em}',
+      '.syno-ds118__action .syno-ds118__icon{display:inline-block;vertical-align:middle;width:1em;height:1em;margin-right:.4em}',
       '.syno-ds118__section{margin:.6em .35em .45em;color:#b9c8d9;font-size:.85em;font-weight:600}',
       '.syno-ds118__tiles{display:block;width:100%}',
       '.syno-ds118__tile{display:inline-block;vertical-align:top;width:16.666%;box-sizing:border-box;padding:.38em;min-width:0}',
-      '.syno-ds118--info .syno-ds118__tile{width:25%}',
-      '.syno-ds118__card{position:relative;box-sizing:border-box;height:5.7em;padding:.62em;border-radius:.58em;background:#1b2b3d;border:1px solid #304159;overflow:hidden}',
-      '.syno-ds118__tile--video .syno-ds118__card{height:auto;padding:0;background:#171f36;border-color:#303954}',
+      '.syno-ds118--info .syno-ds118__tile{width:20%}',
+      '.syno-ds118__card{position:relative;box-sizing:border-box;border-radius:.58em;background:#1b2b3d;border:1px solid #304159;overflow:hidden}',
+      '.syno-ds118__tile--video .syno-ds118__card{background:#171f36;border-color:#303954}',
       '.syno-ds118__poster{position:relative;height:0;padding-bottom:132%;overflow:hidden;background:#202e48}',
-      '.syno-ds118__poster .syno-ds118__icon{position:absolute;top:50%;left:50%;width:2em;transform:translate(-50%,-50%)}',
+      '.syno-ds118__poster .syno-ds118__icon{position:absolute;top:50%;left:50%;width:2em;height:2em;transform:translate(-50%,-50%)}',
+      '.syno-ds118__tile--folder .syno-ds118__poster{background:linear-gradient(150deg,#274764,#18283c)}',
+      '.syno-ds118__tile--folder .syno-ds118__poster .syno-ds118__icon{width:2.55em;height:2.55em}',
       '.syno-ds118__poster img{display:none;position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover}',
       '.syno-ds118__poster.is-loaded img{display:block}',
-      '.syno-ds118__tile--video .syno-ds118__title{margin:.5em .6em .34em;min-height:2.5em}',
+      '.syno-ds118__card .syno-ds118__title{margin:.5em .6em .45em;min-height:2.5em}',
       '.syno-ds118__tile.focus .syno-ds118__card,.syno-ds118__action.focus{background:#214b69;box-shadow:0 0 0 .13em #93dbff;color:#fff}',
-      '.syno-ds118__icon{display:block;width:1.46em;line-height:0;color:#9edbfa}',
-      '.syno-ds118__icon svg{display:block;width:100%}',
-      '.syno-ds118__title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-height:2.5em;word-break:break-word;line-height:1.25;margin-top:.44em;font-size:.85em}',
+      '.syno-ds118__icon{display:block;width:1.46em;height:1.46em;line-height:0;color:#9edbfa}',
+      '.syno-ds118__icon svg{display:block;width:100%;height:100%}',
+      '.syno-ds118__title{display:block;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-height:2.5em;word-wrap:break-word;line-height:1.25;font-size:.85em}',
       '.syno-ds118__action .syno-ds118__title{display:inline-block;vertical-align:middle;margin:0;line-height:1.15;font-size:1em;max-height:none}',
       '.syno-ds118__progress{display:block;margin:0 .55em .45em;height:.21em;border-radius:1em;background:#45526d;overflow:hidden}',
       '.syno-ds118__watched{display:block;width:0;height:100%;background:#94dcff}',
@@ -837,15 +839,16 @@
       '.syno-ds118__info-row{display:flex;align-items:baseline;border-top:1px solid #2b3d54;padding:.34em 0;font-size:.74em;line-height:1.4;overflow-wrap:break-word}',
       '.syno-ds118__info-key{flex:0 0 5.7em;color:#a6c8df;padding-right:.45em}',
       '.syno-ds118__info-value{min-width:0}.syno-ds118__info-message{color:#b9c8d9;font-size:.79em;line-height:1.4;margin:.45em 0}',
-      '@media(max-width:1000px){.syno-ds118__tile{width:20%}.syno-ds118--info .syno-ds118__tile{width:33.333%}}',
+      '@media(max-width:1020px){.syno-ds118__card .syno-ds118__title{font-size:.76em;margin:.46em .36em .48em;-webkit-line-clamp:3;min-height:3.75em;max-height:3.75em}}',
+      '@media(max-width:900px){.syno-ds118__tile{width:20%}.syno-ds118--info .syno-ds118__tile{width:25%}}',
       '@media(max-width:700px){.syno-ds118__tile{width:33.333%}.syno-ds118--info .syno-ds118__tile{width:50%}.syno-ds118--info .syno-ds118__scroll{width:57%;max-width:57%}.syno-ds118__info{width:calc(43% - .55em);right:.4em;padding:.55em}.syno-ds118__info-row{display:block}.syno-ds118__info-key{display:block}.syno-ds118__body{padding-left:.45em;padding-right:.45em}}'
     ].join('');
     document.head.appendChild(style);
   }
 
-  var ICON_SERVER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h1m-1 9h1m3-9h6m-6 9h6"/></svg>';
-  var ICON_FOLDER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
-  var ICON_PLAY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m9 5 11 7-11 7z"/></svg>';
+  var ICON_SERVER = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h1m-1 9h1m3-9h6m-6 9h6"/></svg>';
+  var ICON_FOLDER = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+  var ICON_PLAY = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m9 5 11 7-11 7z"/></svg>';
 
   function Browser() {
     var owner = this;
@@ -933,7 +936,7 @@
     function addSelector(item, icon, title, action, entry) {
       var target = entry ? $('<div class="syno-ds118__card"></div>') : item;
       var glyph = $('<span class="syno-ds118__icon"></span>').html(icon);
-      var poster = entry && !entry.folder ? $('<div class="syno-ds118__poster"></div>').append(glyph) : null;
+      var poster = entry ? $('<div class="syno-ds118__poster"></div>').append(glyph) : null;
       target.append(poster || glyph);
       target.append($('<span class="syno-ds118__title"></span>').text(title));
       if (entry) {
@@ -1082,7 +1085,7 @@
       var grid = $('<div class="syno-ds118__tiles"></div>');
       entries.forEach(function (entry) {
         var item = $('<div class="syno-ds118__tile selector"></div>');
-        if (!entry.folder) item.addClass('syno-ds118__tile--video');
+        item.addClass(entry.folder ? 'syno-ds118__tile--folder' : 'syno-ds118__tile--video');
         addSelector(item, entry.folder ? ICON_FOLDER : ICON_PLAY, entry.folder ? entry.title : videoTitle(entry), function () {
           if (entry.folder) {
             stack.push({ title: entry.title, path: entry.path });
