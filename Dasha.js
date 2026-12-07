@@ -9,9 +9,7 @@
 
     var source = {id: 'skaz', name: 'SKAZ'};
     var extensions = [
-        {title: 'Cherry', component: 'dashenka_cherry_main', install: installDashenkaCherry},
-        {title: 'SISI', install: installDashenkaSisi},
-        {title: 'VKVideo18', component: 'dashenka_vkvideo18_main', install: installDashenkaVK}
+        {title: 'Cherry', component: 'dashenka_cherry_main', install: installDashenkaCherry}
     ];
 
     function openExtension(extension) {
