@@ -9,7 +9,9 @@
 
     var source = {id: 'skaz', name: 'SKAZ'};
     var extensions = [
-        {title: 'Cherry', component: 'dashenka_cherry_main', install: installDashenkaCherry}
+        {title: 'Cherry', component: 'dashenka_cherry_main', install: installDashenkaCherry},
+        {title: 'SISI', install: installDashenkaSisi},
+        {title: 'VKVideo18', component: 'dashenka_vkvideo18_main', install: installDashenkaVK}
     ];
 
     function openExtension(extension) {
@@ -10038,7 +10040,7 @@ function _jopaPages(html, page, itemsLen) {
 
     // SISI HTTPS catalog protocol — war100ck/Lampa, plugins/sisi.js.
     function installDashenkaSisi() {
-        var endpoint = 'https://vi.sisi.am/';
+        var endpoint = 'https://ab2024.ru/sisi';
         var component = 'dashenka_sisi_grid';
 
         function request(url, receive, fail) {
@@ -10095,7 +10097,9 @@ function _jopaPages(html, page, itemsLen) {
             }
 
             function tryHttp() {
-                request(endpoint.replace('https:', 'http:'), receive, unavailable);
+                request('https://vi.sisi.am/', receive, function () {
+                    request('http://vi.sisi.am/', receive, unavailable);
+                });
             }
 
             request(endpoint, receive, tryHttp);
