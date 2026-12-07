@@ -9727,6 +9727,42 @@ function _jopaPages(html, page, itemsLen) {
         Lampa.Activity.push({component: 'dashenka_vkvideo18_main', title: MENU_TITLE, url: '', page: 1});
     }
 
+    function vkPage(player) {
+        var text = String(player || '');
+        for (var depth = 0; depth < 4; depth++) {
+            var direct = text.match(/https?:\/\/(?:m\.)?(?:vkvideo\.ru|vk\.com)\/video(-?\d+_\d+)\b/i);
+            if (direct) return 'https://vkvideo.ru/video' + direct[1];
+            var embed = text.match(/https?:\/\/(?:vkvideo\.ru|vk\.com)\/video_ext\.php\?[^\s"'<>]+/i);
+            if (embed) {
+                var oid = embed[0].match(/[?&]oid=(-?\d+)(?:&|$)/);
+                var id = embed[0].match(/[?&]id=(\d+)(?:&|$)/);
+                if (oid && id) return 'https://vkvideo.ru/video' + oid[1] + '_' + id[1];
+            }
+            try {
+                var decoded = decodeURIComponent(text);
+                if (decoded === text) break;
+                text = decoded;
+            } catch (error) { break; }
+        }
+        return '';
+    }
+
+    function vkActions(player) {
+        var url = vkPage(player);
+        if (!url) return Lampa.Noty.show('В карточке нет ссылки на страницу VK');
+        Lampa.Select.show({
+            title: 'VK Видео',
+            items: [{title: 'Открыть в VK Видео'}, {title: 'Показать ссылку'}],
+            onBack: function () { Lampa.Controller.toggle('content'); },
+            onSelect: function (item) {
+                Lampa.Controller.toggle('content');
+                if (item.title === 'Показать ссылку' || !window.open(url, '_blank')) {
+                    Lampa.Noty.show(url, {time: 15000});
+                }
+            }
+        });
+    }
+
     var CardView = {
         onCreate: function () {
             var meta = this.html.querySelector('.card__age');
@@ -9740,6 +9776,8 @@ function _jopaPages(html, page, itemsLen) {
             }
 
             meta.textContent = this.data.author;
+            var player = this.data.player;
+            $(this.html).on('hover:long', function () { vkActions(player); });
         }
     };
 
@@ -9942,6 +9980,7 @@ function _jopaPages(html, page, itemsLen) {
         $(this.body.querySelector('.vk18-watch__focus')).on('hover:enter', focusPlayer);
         this.last = this.body.querySelector('.vk18-watch__player');
 
+        $(this.last).on('hover:long', function () { vkActions(video.player); });
         $(this.last).on('hover:enter', function () {
             if (!self.state) {
                 focusPlayer();
