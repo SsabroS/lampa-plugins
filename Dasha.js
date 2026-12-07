@@ -9884,6 +9884,7 @@ function _jopaPages(html, page, itemsLen) {
         this.body.innerHTML = [
             '<div class="vk18-watch__inner">',
             '<div class="simple-button simple-button--inline selector vk18-watch__back"><svg><use xlink:href="#sprite-backward"></use></svg><span>Назад</span></div>',
+            '<div class="simple-button simple-button--inline selector vk18-watch__focus"><span>Управление плеером</span></div>',
             '<div class="vk18-watch__player selector"></div>',
             '<div class="vk18-watch__body">',
             '<div class="vk18-watch__title">' + esc(video.title) + '</div>',
@@ -9895,6 +9896,8 @@ function _jopaPages(html, page, itemsLen) {
 
         this.frame = document.createElement('iframe');
         this.frame.src = video.player;
+        this.frame.tabIndex = 0;
+        this.frame.title = 'Плеер VK Видео';
         this.frame.setAttribute('allow', 'autoplay; fullscreen; encrypted-media; picture-in-picture; screen-wake-lock');
         this.body.querySelector('.vk18-watch__player').appendChild(this.frame);
 
@@ -9931,10 +9934,20 @@ function _jopaPages(html, page, itemsLen) {
             Lampa.Activity.backward();
         });
 
-        // С пульта фокус в iframe не попасть, поэтому OK на плеере ставит паузу и продолжает
+        function focusPlayer() {
+            self.frame.focus();
+            if (self.frame.contentWindow) self.frame.contentWindow.focus();
+        }
+
+        $(this.body.querySelector('.vk18-watch__focus')).on('hover:enter', focusPlayer);
         this.last = this.body.querySelector('.vk18-watch__player');
 
         $(this.last).on('hover:enter', function () {
+            if (!self.state) {
+                focusPlayer();
+                return;
+            }
+
             self.command(self.state === 'playing' ? 'pause' : 'play');
         });
 
@@ -10030,8 +10043,39 @@ function _jopaPages(html, page, itemsLen) {
         var endpoint = 'https://vi.sisi.am/';
         var component = 'dashenka_sisi_grid';
 
+        function request(url, receive, fail) {
+            var network = new Lampa.Reguest();
+            var settled = false;
+            var timer = setTimeout(failure, 8000);
+
+            function failure() {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                fail();
+            }
+
+            function success(data) {
+                if (settled) return;
+                if (typeof data === 'string') {
+                    try { data = JSON.parse(data); } catch (error) { return failure(); }
+                }
+                if (receive(data) === false) return failure();
+                settled = true;
+                clearTimeout(timer);
+            }
+
+            var send = typeof network.native === 'function' ? network.native : network.silent;
+            try {
+                send.call(network, url, success, failure);
+            } catch (error) {
+                failure();
+            }
+        }
+
         function showCatalog() {
-            new Lampa.Reguest().silent(endpoint, function (data) {
+            function receive(data) {
+                if (!data || !Array.isArray(data.channels)) return false;
                 var channels = data && Array.isArray(data.channels) ? data.channels : [];
                 var items = channels.filter(function (channel) {
                     return isFreeVideo(channel) && publicUrl(channel.playlist_url);
@@ -10039,7 +10083,7 @@ function _jopaPages(html, page, itemsLen) {
                     return {title: channel.title, url: channel.playlist_url};
                 });
 
-                if (!items.length) return unavailable();
+                if (!items.length) return false;
 
                 Lampa.Select.show({
                     title: 'SISI',
@@ -10049,7 +10093,14 @@ function _jopaPages(html, page, itemsLen) {
                     },
                     onBack: showSourceMenu
                 });
-            }, unavailable);
+                return true;
+            }
+
+            function tryHttp() {
+                request(endpoint.replace('https:', 'http:'), receive, unavailable);
+            }
+
+            request(endpoint, receive, tryHttp);
         }
 
         function unavailable() {
@@ -10094,7 +10145,7 @@ function _jopaPages(html, page, itemsLen) {
 
             var url = new URL(publicUrl(card.video));
             url.searchParams.set('json', 'true');
-            new Lampa.Reguest().silent(url.href, function (data) {
+            request(url.href, function (data) {
                 launch(data && (data.qualitys || data));
             }, function () { Lampa.Noty.show('SISI: ролик недоступен'); });
         }
@@ -10105,8 +10156,8 @@ function _jopaPages(html, page, itemsLen) {
             function read(page, success, failure) {
                 var url = new URL(object.url);
                 url.searchParams.set('pg', page);
-                new Lampa.Reguest().silent(url.href, function (data) {
-                    if (!data || !Array.isArray(data.list)) return failure();
+                request(url.href, function (data) {
+                    if (!data || !Array.isArray(data.list)) return false;
                     var results = data.list.filter(function (item) {
                         return isFreeVideo(item) && publicUrl(item.video);
                     }).map(function (item) {
