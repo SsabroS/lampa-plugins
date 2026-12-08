@@ -29,6 +29,7 @@
   var mediaEngine;
   var mediaQueue;
   var mediaCache = [];
+  var activePlayback;
   var menuItem;
   var menuObserver;
   var componentRegistered = false;
@@ -462,10 +463,45 @@
     return origin + '/webapi/' + apis[DOWNLOAD].path + '?' + encode(params);
   }
 
+  function playbackKey(timeline) {
+    return 'syno_ds118_progress:' + (timeline.profile || 0) + ':' + timeline.hash;
+  }
+
+  function readPlayback(timeline) {
+    try {
+      return JSON.parse(window.localStorage.getItem(playbackKey(timeline)) || 'null');
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function rememberPlayback(timeline, percent, time, duration) {
+    percent = Number(percent);
+    time = Number(time);
+    duration = Number(duration);
+    if (!isFinite(percent) || !isFinite(time) || !isFinite(duration) || duration <= 0 || time < 0) return;
+    var previous = readPlayback(timeline);
+    if (time === 0 && percent === 0 && !previous) return;
+    if (previous && previous.time === time && previous.duration === duration && previous.percent === percent) return;
+    try {
+      window.localStorage.setItem(playbackKey(timeline), JSON.stringify({
+        time: time, duration: duration, percent: percent, updated: Date.now()
+      }));
+    } catch (e) {}
+  }
+
   function timelineFor(entry) {
     if (!Lampa.Timeline || typeof Lampa.Timeline.view !== 'function' ||
         !Lampa.Utils || typeof Lampa.Utils.hash !== 'function') return null;
-    return Lampa.Timeline.view(Lampa.Utils.hash('syno-ds118|' + origin + '|' + entry.path));
+    var timeline = Lampa.Timeline.view(Lampa.Utils.hash('syno-ds118|' + origin + '|' + entry.path));
+    if (!timeline) return null;
+    var saved = readPlayback(timeline);
+    if (saved && (saved.updated > Number(timeline.updated || 0) || (!timeline.time && !timeline.percent))) {
+      timeline.time = saved.time;
+      timeline.duration = saved.duration;
+      timeline.percent = saved.percent;
+    }
+    return timeline;
   }
 
   function viewedPercent(timeline) {
@@ -484,6 +520,15 @@
     var events = Lampa.Player && Lampa.Player.listener;
     if (!events || typeof events.follow !== 'function' || window.__syno_ds118_checkpoints) return;
     window.__syno_ds118_checkpoints = true;
+
+    var timelineEvents = Lampa.Timeline && Lampa.Timeline.listener;
+    if (timelineEvents && typeof timelineEvents.follow === 'function') {
+      timelineEvents.follow('update', function (event) {
+        var data = event && (event.data || event);
+        if (!activePlayback || !data || !data.road || String(data.hash) !== String(activePlayback.hash)) return;
+        rememberPlayback(activePlayback, data.road.percent, data.road.time, data.road.duration);
+      });
+    }
 
     var timeline = null;
     var timer = null;
@@ -535,7 +580,18 @@
     if (!url) return;
     var video = { title: videoTitle(entry), url: url, synoDs118Playback: true };
     var timeline = timelineFor(entry);
-    if (timeline) video.timeline = timeline;
+    activePlayback = timeline;
+    if (timeline) {
+      var handler = timeline.handler;
+      timeline.handler = function (percent, time, duration) {
+        rememberPlayback(timeline, percent, time, duration);
+        if (typeof handler === 'function') handler(percent, time, duration);
+      };
+      video.timeline = timeline;
+      if (Lampa.Platform && typeof Lampa.Platform.is === 'function' && Lampa.Platform.is('android')) {
+        video.playlist = [{ url: url, title: video.title, timeline: timeline }];
+      }
+    }
     Lampa.Player.play(video);
   }
 
@@ -1148,8 +1204,8 @@
       '.syno-ds118__title{display:block;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-height:2.5em;word-wrap:break-word;line-height:1.25;font-size:.85em}',
       '.syno-ds118__action .syno-ds118__title{display:inline-block;vertical-align:middle;margin:0;line-height:1.15;font-size:1em;max-height:none}',
       '.syno-ds118__rating{position:absolute;z-index:1;top:.42em;left:.42em;padding:.24em .42em;border-radius:.32em;background:#101b30;color:#f2f7ff;font-size:.68em;font-weight:700;line-height:1.15}',
-      '.syno-ds118__progress-slot{box-sizing:border-box;height:.66em;padding:0 .55em .45em}',
-      '.syno-ds118__progress{display:none;height:.21em;border-radius:1em;background:#45526d;overflow:hidden}',
+      '.syno-ds118__progress-slot{box-sizing:border-box;height:.78em;padding:.14em .38em .34em}',
+      '.syno-ds118__progress{display:none;height:.3em;border-radius:1em;background:#45526d;overflow:hidden}',
       '.syno-ds118__progress.is-started{display:block}',
       '.syno-ds118__watched{display:block;width:0;height:100%;background:#94dcff}',
       '.syno-ds118__status{padding:.6em .38em;color:#b9c8d9;font-size:.88em}',
