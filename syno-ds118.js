@@ -828,6 +828,35 @@
     });
   }
 
+  function inspectOnSynology(entry, state) {
+    return new Promise(function (resolve, reject) {
+      if (!session || state.cancelled) {
+        reject(new Error('Нет активного сеанса DSM.'));
+        return;
+      }
+      var url = 'http://192.168.1.118:8788/probe';
+      var body = encode({ path: entry.path, sid: session.sid, token: session.token || '' });
+      function accept(result) {
+        try {
+          if (typeof result === 'string') result = JSON.parse(result);
+          if (!describeMedia(result).length) throw new Error('MediaInfo на Synology не вернул дорожки.');
+          resolve(result);
+        } catch (error) {
+          reject(error);
+        }
+      }
+      function fail() { reject(new Error('MediaInfo на Synology недоступен.')); }
+      var network = typeof Lampa.Reguest === 'function' ? new Lampa.Reguest() : null;
+      if (network && typeof network.native === 'function') {
+        if (typeof network.timeout === 'function') network.timeout(12000);
+        network.native(url, accept, fail, body, { dataType: 'json' });
+        return;
+      }
+      state.xhr = $.ajax({ url: url, type: 'POST', data: body, dataType: 'json', timeout: 12000 })
+        .done(accept).fail(fail);
+    });
+  }
+
   function inspectMedia(entry, state) {
     var url = mediaUrl(entry);
     var cacheKey = [origin, entry.path, entry.size, entry.modified].join('|');
@@ -864,9 +893,16 @@
       return task;
     }
 
-    var analysis = /\.mkv$/i.test(entry.title)
-      ? inspectMkv(url, entry.size, state).then(function (result) { return result || wasmInspect(); })
-      : wasmInspect();
+    function inspectOnDevice() {
+      active();
+      return /\.mkv$/i.test(entry.title)
+        ? inspectMkv(url, entry.size, state).then(function (result) { return result || wasmInspect(); })
+        : wasmInspect();
+    }
+
+    var analysis = origin === DEFAULT_ORIGIN
+      ? inspectOnSynology(entry, state).catch(inspectOnDevice)
+      : inspectOnDevice();
     return analysis.then(function (result) {
       active();
       var rows = describeMedia(result);
