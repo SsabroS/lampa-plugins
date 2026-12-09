@@ -30,6 +30,7 @@
   var mediaQueue;
   var mediaCache = [];
   var activePlayback;
+  var serverProgress = {};
   var menuItem;
   var menuObserver;
   var componentRegistered = false;
@@ -475,6 +476,33 @@
     return origin + '/webapi/' + apis[DOWNLOAD].path + '?' + encode(params);
   }
 
+  function synoService(action, path, accept, fail) {
+    if (origin !== DEFAULT_ORIGIN || !session) {
+      fail();
+      return null;
+    }
+    var url = 'http://192.168.1.118:8788/' + action;
+    var body = encode({ path: path, sid: session.sid, token: session.token || '' });
+    function receive(reply) {
+      try {
+        if (typeof reply === 'string') reply = JSON.parse(reply);
+        if (!reply || reply.error) throw new Error('Ошибка сервиса Synology.');
+      } catch (error) {
+        fail(error);
+        return;
+      }
+      accept(reply);
+    }
+    var network = typeof Lampa.Reguest === 'function' ? new Lampa.Reguest() : null;
+    if (network && typeof network.native === 'function') {
+      if (typeof network.timeout === 'function') network.timeout(12000);
+      network.native(url, receive, fail, body, { dataType: 'json' });
+      return null;
+    }
+    return $.ajax({ url: url, type: 'POST', data: body, dataType: 'json', timeout: 12000 })
+      .done(receive).fail(fail);
+  }
+
   function playbackKey(timeline) {
     return 'storage_syno_ds118_progress_' + (timeline.profile || 0) + '_' + timeline.hash;
   }
@@ -523,6 +551,12 @@
       timeline.time = saved.time;
       timeline.duration = saved.duration;
       timeline.percent = saved.percent;
+    }
+    var remote = origin === DEFAULT_ORIGIN && serverProgress[entry.path];
+    if (remote && Number(remote.duration) > 0) {
+      timeline.time = Number(remote.time);
+      timeline.duration = Number(remote.duration);
+      timeline.percent = Math.round(timeline.time / timeline.duration * 100);
     }
     return timeline;
   }
@@ -616,8 +650,26 @@
   }
 
   function play(entry) {
-    var url = mediaUrl(entry);
-    if (!url) return;
+    var fallback = mediaUrl(entry);
+    if (!fallback) return;
+    if (origin !== DEFAULT_ORIGIN) {
+      playUrl(entry, fallback);
+      return;
+    }
+    synoService('play', entry.path, function (result) {
+      if (!/^[a-f0-9]{64}$/.test(result.id || '')) {
+        Lampa.Noty.show('Synology не выдала ссылку на фильм.');
+        return;
+      }
+      if (Number(result.duration) > 0) serverProgress[entry.path] = result;
+      playUrl(entry, 'http://192.168.1.118:8788/stream/' + result.id);
+    }, function () {
+      Lampa.Noty.show('Сервис прогресса недоступен. Открываю фильм напрямую.');
+      playUrl(entry, fallback);
+    });
+  }
+
+  function playUrl(entry, url) {
     var video = { title: videoTitle(entry), url: url, synoDs118Playback: true };
     var timeline = timelineFor(entry);
     activePlayback = timeline;
@@ -926,30 +978,16 @@
 
   function inspectOnSynology(entry, state) {
     return new Promise(function (resolve, reject) {
-      if (!session || state.cancelled) {
-        reject(new Error('Нет активного сеанса DSM.'));
+      if (state.cancelled) {
+        reject(new Error('Чтение прервано.'));
         return;
       }
-      var url = 'http://192.168.1.118:8788/probe';
-      var body = encode({ path: entry.path, sid: session.sid, token: session.token || '' });
-      function accept(result) {
-        try {
-          if (typeof result === 'string') result = JSON.parse(result);
-          if (!describeMedia(result).length) throw new Error('MediaInfo на Synology не вернул дорожки.');
-          resolve(result);
-        } catch (error) {
-          reject(error);
-        }
-      }
-      function fail() { reject(new Error('MediaInfo на Synology недоступен.')); }
-      var network = typeof Lampa.Reguest === 'function' ? new Lampa.Reguest() : null;
-      if (network && typeof network.native === 'function') {
-        if (typeof network.timeout === 'function') network.timeout(12000);
-        network.native(url, accept, fail, body, { dataType: 'json' });
-        return;
-      }
-      state.xhr = $.ajax({ url: url, type: 'POST', data: body, dataType: 'json', timeout: 12000 })
-        .done(accept).fail(fail);
+      state.xhr = synoService('probe', entry.path, function (data) {
+        if (describeMedia(data).length) resolve(data);
+        else reject(new Error('MediaInfo на Synology не вернул дорожки.'));
+      }, function () {
+        reject(new Error('MediaInfo на Synology недоступен.'));
+      });
     });
   }
 
@@ -1293,7 +1331,10 @@
     return nearest;
   }
 
-  function Browser() {
+  function Browser(params) {
+    var resetMode = !!(params && params.synoResetProgress);
+    var progressTimer;
+    var progressLoading = false;
     var owner = this;
     var screen = $('<div class="syno-ds118"></div>');
     var top = $('<div class="syno-ds118__top"></div>');
@@ -1447,6 +1488,77 @@
       });
     }
 
+    function resetTimecode(entry) {
+      Lampa.Select.show({
+        title: 'Сбросить тайм-код «' + titleForDialog(videoTitle(entry)) + '»?',
+        items: [{ title: 'Отмена', selected: true }, { title: 'Сбросить тайм-код', reset: true }],
+        onSelect: function (choice) {
+          if (!choice || !choice.reset) { Lampa.Controller.toggle('content'); return; }
+          synoService('reset-progress', entry.path, function () {
+            var timeline = timelineFor(entry);
+            if (timeline) {
+              if (activePlayback && activePlayback.hash === timeline.hash) activePlayback = null;
+              try {
+                window.localStorage.removeItem(playbackKey(timeline));
+                window.localStorage.removeItem('syno_ds118_progress:' + (timeline.profile || 0) + ':' + timeline.hash);
+              } catch (e) {}
+              try { Lampa.Storage.set(playbackKey(timeline), null, true); } catch (e) {}
+              if (typeof timeline.handler === 'function') timeline.handler(0, 0, 0);
+            }
+            delete serverProgress[entry.path];
+            updatePlayback();
+            Lampa.Noty.show('Тайм-код сброшен.');
+            Lampa.Controller.toggle('content');
+          }, function () {
+            Lampa.Noty.show('Не удалось сбросить тайм-код. Проверь сеанс DSM.');
+            Lampa.Controller.toggle('content');
+          });
+        },
+        onBack: function () { Lampa.Controller.toggle('content'); }
+      });
+    }
+
+    function showFileActions(entry, item) {
+      Lampa.Select.show({
+        title: titleForDialog(videoTitle(entry)),
+        items: [
+          { title: 'Сбросить тайм-код', action: function () { resetTimecode(entry); } },
+          { title: 'Удалить файл', action: function () {
+            Lampa.Controller.toggle('content');
+            confirmRemoval(entry, item);
+          } }
+        ],
+        onSelect: function (choice) { if (choice && choice.action) choice.action(); },
+        onBack: function () { Lampa.Controller.toggle('content'); }
+      });
+    }
+
+    function refreshProgress() {
+      if (origin !== DEFAULT_ORIGIN || !session || progressLoading || !fileCards.length) return;
+      var files = fileCards.slice();
+      var current = requestId;
+      progressLoading = true;
+      function loadBatch(offset) {
+        if (current !== requestId || offset >= files.length) {
+          progressLoading = false;
+          return;
+        }
+        var batch = files.slice(offset, offset + 100);
+        synoService('history', JSON.stringify(batch.map(function (card) { return card.entry.path; })), function (result) {
+          if (current === requestId) {
+            batch.forEach(function (card) {
+              var path = card.entry.path;
+              if (result.items && result.items[path]) serverProgress[path] = result.items[path];
+              else delete serverProgress[path];
+            });
+            updatePlayback();
+          }
+          loadBatch(offset + batch.length);
+        }, function () { progressLoading = false; });
+      }
+      loadBatch(0);
+    }
+
     function addSelector(item, icon, title, action, entry) {
       var target = entry ? $('<div class="syno-ds118__card"></div>') : item;
       var glyph = $('<span class="syno-ds118__icon"></span>').html(icon);
@@ -1470,7 +1582,7 @@
         focusInfo(entry && !entry.folder ? entry : null);
       });
       if (entry && !entry.folder) {
-        item.on('hover:long', function () { confirmRemoval(entry, item[0]); });
+        item.on('hover:long', function () { showFileActions(entry, item[0]); });
       }
       item.on('hover:enter', function () {
         if (!pendingRemoval) action();
@@ -1550,7 +1662,8 @@
             stack.push({ title: entry.title, path: entry.path });
             load();
           } else {
-            play(entry);
+            if (resetMode) resetTimecode(entry);
+            else play(entry);
           }
         }, entry);
         grid.append(item);
@@ -1570,7 +1683,7 @@
       applyInfoLayout();
       body.empty();
       scroll.reset();
-      heading.text([TITLE].concat(stack.map(function (part) { return part.title; })).join('  ›  '));
+      heading.text([resetMode ? 'Выбери фильм для сброса тайм-кода' : TITLE].concat(stack.map(function (part) { return part.title; })).join('  ›  '));
 
       function isCurrent() { return id === requestId; }
 
@@ -1597,6 +1710,7 @@
           drawSection('Видео', entries.filter(function (entry) { return !entry.folder; }), folder);
           if (!entries.length) status('В папке нет видео или подпапок.');
           updatePlayback();
+          refreshProgress();
           applyInfoLayout();
           showInfo(null, [], 'Выбери видео, чтобы увидеть характеристики.');
           refreshFocus();
@@ -1657,6 +1771,9 @@
     this.start = function () {
       started = true;
       updatePlayback();
+      refreshProgress();
+      clearInterval(progressTimer);
+      progressTimer = setInterval(refreshProgress, 6000);
       Lampa.Controller.add('content', {
         toggle: function () {
           updatePlayback();
@@ -1671,19 +1788,20 @@
       });
       Lampa.Controller.toggle('content');
     };
-    this.pause = function () { started = false; cancelInfo(); };
+    this.pause = function () { started = false; clearInterval(progressTimer); cancelInfo(); };
     this.stop = this.pause;
     this.render = function () { return screen; };
     this.destroy = function () {
       requestId++;
+      clearInterval(progressTimer);
       cancelInfo();
       scroll.destroy();
       screen.remove();
     };
   }
 
-  function openLibrary() {
-    Lampa.Activity.push({ url: '', title: TITLE, component: COMPONENT, page: 1 });
+  function openLibrary(resetMode) {
+    Lampa.Activity.push({ url: '', title: TITLE, component: COMPONENT, page: 1, synoResetProgress: resetMode === true });
   }
 
   function showSettings() {
@@ -1722,6 +1840,7 @@
           onCheck: function (item) { saveSetting(INFO_ENABLED_KEY, !!item.checked); }
         },
         { title: 'Задержка MediaInfo', subtitle: mediaInfoDelay() + ' сек.', action: editDelay },
+        { title: 'Сбросить тайм-код фильма', action: function () { openLibrary(true); } },
         { title: 'Адрес Synology', subtitle: origin, action: function () { editAddress(showSettings); } },
         { title: 'Сменить учётную запись', action: function () {
           changeAccount();
