@@ -991,6 +991,23 @@
     });
   }
 
+  var durationCacheKey = 'syno_ds118_duration_cache_v1';
+  var durationCache = setting(durationCacheKey, {}) || {};
+  function durationKey(entry) {
+    return [origin, entry.path, entry.size, entry.modified].join('|');
+  }
+  function cacheDuration(entry, result) {
+    var tracks = result && result.media && result.media.track;
+    if (!Array.isArray(tracks)) return;
+    var general = tracks.filter(function (t) { return t['@type'] === 'General'; })[0];
+    var value = general && durationLabel(general.Duration);
+    if (!value) return;
+    durationCache[durationKey(entry)] = value;
+    var keys = Object.keys(durationCache);
+    if (keys.length > 2000) keys.slice(0, keys.length - 2000).forEach(function (key) { delete durationCache[key]; });
+    try { Lampa.Storage.set(durationCacheKey, durationCache); } catch (e) {}
+  }
+
   function inspectMedia(entry, state) {
     var url = mediaUrl(entry);
     var cacheKey = [origin, entry.path, entry.size, entry.modified].join('|');
@@ -1039,6 +1056,7 @@
       : inspectOnDevice();
     return analysis.then(function (result) {
       active();
+      cacheDuration(entry, result);
       var rows = describeMedia(result);
       if (!rows.length) throw new Error('В этом файле не удалось прочитать дорожки.');
       mediaCache.push({ key: cacheKey, rows: rows });
@@ -1282,6 +1300,7 @@
       '.syno-ds118__title{display:block;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-height:2.5em;word-wrap:break-word;line-height:1.25;font-size:.85em}',
       '.syno-ds118__action .syno-ds118__title{display:inline-block;vertical-align:middle;margin:0;line-height:1.15;font-size:1em;max-height:none}',
       '.syno-ds118__rating{position:absolute;z-index:1;top:.42em;left:.42em;padding:.24em .42em;border-radius:.32em;background:#101b30;color:#f2f7ff;font-size:.68em;font-weight:700;line-height:1.15}',
+      '.syno-ds118__duration{position:absolute;z-index:2;bottom:.42em;right:.42em;padding:.24em .42em;border-radius:.32em;background:#101b30;color:#f2f7ff;font-size:.68em;font-weight:700;line-height:1.15}',
       '.syno-ds118__progress-slot{display:block;box-sizing:border-box;height:.88em;padding:.16em .5em .34em}',
       '.syno-ds118__progress{display:block;height:.38em;border-radius:1em;background:#45526d;overflow:hidden}',
       '.syno-ds118__watched{display:block;width:0;height:100%;background:#94dcff}',
@@ -1334,6 +1353,8 @@
   function Browser(params) {
     var resetMode = !!(params && params.synoResetProgress);
     var progressTimer;
+    var durationProbe;
+    var durationTimer;
     var progressLoading = false;
     var owner = this;
     var screen = $('<div class="syno-ds118"></div>');
@@ -1572,7 +1593,9 @@
           var fill = $('<span class="syno-ds118__watched"></span>');
           bar.append(fill);
           target.append($('<span class="syno-ds118__progress-slot"></span>').append(bar));
-          fileCards.push({ entry: entry, bar: bar, fill: fill, poster: poster });
+          var duration = $('<span class="syno-ds118__duration"></span>').text(durationCache[durationKey(entry)] || '--:--');
+          poster.append(duration);
+          fileCards.push({ entry: entry, bar: bar, fill: fill, poster: poster, duration: duration });
         }
       }
       item.on('hover:focus', function () {
@@ -1597,6 +1620,50 @@
         card.fill.css('width', (percent === null ? 0 : Math.max(1, percent)) + '%');
         card.bar.attr('aria-valuenow', percent === null ? 0 : percent);
       });
+    }
+
+    function cancelDurations() {
+      clearTimeout(durationTimer);
+      if (durationProbe) {
+        durationProbe.cancelled = true;
+        clearTimeout(durationProbe.deadline);
+        if (durationProbe.xhr) durationProbe.xhr.abort();
+        durationProbe = null;
+      }
+    }
+
+    function loadDurations(isCurrent) {
+      cancelDurations();
+      var cards = fileCards.slice();
+      var index = 0;
+      function next() {
+        if (!isCurrent()) return;
+        while (index < cards.length) {
+          var card = cards[index++];
+          var cached = durationCache[durationKey(card.entry)];
+          if (cached) { card.duration.text(cached); continue; }
+          var probe = { cancelled: false, xhr: null };
+          durationProbe = probe;
+          function finish() {
+            if (durationProbe !== probe) return;
+            clearTimeout(probe.deadline);
+            durationProbe = null;
+            if (!isCurrent()) return;
+            var value = durationCache[durationKey(card.entry)];
+            if (value) card.duration.text(value);
+            durationTimer = setTimeout(next, 350);
+          }
+          probe.deadline = setTimeout(function () {
+            probe.cancelled = true;
+            if (probe.xhr) probe.xhr.abort();
+            finish();
+          }, 16000);
+          try { inspectMedia(card.entry, probe).then(finish, finish); }
+          catch (e) { finish(); }
+          return;
+        }
+      }
+      durationTimer = setTimeout(next, 500);
     }
 
     function loadPosters(isCurrent) {
@@ -1673,6 +1740,7 @@
     }
 
     function load(openSignIn) {
+      cancelDurations();
       var id = ++requestId;
       pendingRemoval = null;
       var folder = stack[stack.length - 1];
@@ -1715,6 +1783,7 @@
           showInfo(null, [], 'Выбери видео, чтобы увидеть характеристики.');
           refreshFocus();
           loadPosters(isCurrent);
+          loadDurations(isCurrent);
         });
       }
 
@@ -1770,6 +1839,8 @@
     };
     this.start = function () {
       started = true;
+      var durationRequest = requestId;
+      loadDurations(function () { return durationRequest === requestId; });
       updatePlayback();
       refreshProgress();
       clearInterval(progressTimer);
@@ -1788,11 +1859,12 @@
       });
       Lampa.Controller.toggle('content');
     };
-    this.pause = function () { started = false; clearInterval(progressTimer); cancelInfo(); };
+    this.pause = function () { started = false; clearInterval(progressTimer); cancelInfo(); cancelDurations(); };
     this.stop = this.pause;
     this.render = function () { return screen; };
     this.destroy = function () {
       requestId++;
+      cancelDurations();
       clearInterval(progressTimer);
       cancelInfo();
       scroll.destroy();
