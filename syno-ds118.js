@@ -1308,7 +1308,8 @@
       '.syno-ds118__info{display:none;position:absolute;top:3.65em;right:.8em;box-sizing:border-box;width:calc(30% - 1em);height:calc(100% - 4.4em);overflow:hidden;flex-direction:column;gap:.6em}',
       '.syno-ds118--info .syno-ds118__info{display:flex}',
       '.syno-ds118__technical,.syno-ds118__description{box-sizing:border-box;min-height:0;overflow:auto;padding:.85em;background:#172538;border:1px solid #30445e;border-radius:.6em}',
-      '.syno-ds118__technical{flex:0 0 42%}.syno-ds118__description{flex:1}.syno-ds118__overview{font-size:.85em;line-height:1.5;white-space:pre-wrap;overflow-wrap:break-word}',
+      '.syno-ds118__panel-actions{display:flex;flex:0 0 auto;gap:.45em}.syno-ds118__panel-button{flex:1;min-width:0;padding:.65em .3em;text-align:center;background:#172538;border:1px solid #30445e;border-radius:.5em;font-size:.75em}.syno-ds118__panel-button:first-child{color:#ffaaaa}.syno-ds118__info .selector.focus{box-shadow:inset 0 0 0 .14em #94dcff}.syno-ds118--expand-info .syno-ds118__technical{flex:1}.syno-ds118--expand-info .syno-ds118__description{display:none}.syno-ds118--expand-description .syno-ds118__technical{display:none}',
+      '.syno-ds118__technical{flex:0 0 38%}.syno-ds118__description{flex:1}.syno-ds118__overview{font-size:.85em;line-height:1.5;white-space:pre-wrap;overflow-wrap:break-word}',
       '.syno-ds118__info-label{color:#a8dafa;font-size:.77em;font-weight:700}',
       '.syno-ds118__info-title{margin:.38em 0 .65em;font-weight:700;font-size:.96em;line-height:1.25;word-break:break-word}',
       '.syno-ds118__info-row{display:flex;align-items:baseline;border-top:1px solid #2b3d54;padding:.34em 0;font-size:.74em;line-height:1.4;overflow-wrap:break-word}',
@@ -1366,7 +1367,52 @@
     var infoPanel = $('<aside class="syno-ds118__info"></aside>');
     var info = $('<div class="syno-ds118__technical"></div>');
     var description = $('<div class="syno-ds118__description"></div>');
-    infoPanel.append(info, description);
+    var actions = $('<div class="syno-ds118__panel-actions"></div>');
+    var removeButton = $('<div class="syno-ds118__panel-button selector">Удалить</div>');
+    var resetButton = $('<div class="syno-ds118__panel-button selector">Сбросить тайм-код</div>');
+    actions.append(removeButton, resetButton);
+    info.addClass('selector');
+    description.addClass('selector');
+    infoPanel.append(info, description, actions);
+    var panelEntry, panelItem, panelIndex = 0, expanded = -1;
+    var panelTargets = [info, description, removeButton, resetButton];
+
+    function expandPanel(index) {
+      expanded = expanded === index ? -1 : index;
+      infoPanel.toggleClass('syno-ds118--expand-info', expanded === 0);
+      infoPanel.toggleClass('syno-ds118--expand-description', expanded === 1);
+    }
+    function panelFocus(index) {
+      panelIndex = index;
+      Lampa.Controller.collectionSet(infoPanel);
+      Lampa.Controller.collectionFocus(panelTargets[index][0], infoPanel);
+    }
+    function leavePanel() {
+      expanded = -1;
+      infoPanel.removeClass('syno-ds118--expand-info syno-ds118--expand-description');
+      Lampa.Controller.toggle('content');
+    }
+    function enterPanel(entry, item) {
+      if (!mediaInfoEnabled() || resetMode) { showFileActions(entry, item); return; }
+      panelEntry = entry;
+      panelItem = item;
+      focusInfo(entry);
+      panelIndex = 0;
+      Lampa.Controller.toggle('syno_ds118_panel');
+    }
+    panelTargets.forEach(function (target, index) {
+      target.on('hover:focus', function () { panelIndex = index; });
+      target.on('hover:enter', function () {
+        if (!panelEntry) return;
+        if (index < 2) { expandPanel(index); panelFocus(index); }
+        else {
+          var entry = panelEntry, item = panelItem;
+          leavePanel();
+          if (index === 2) confirmRemoval(entry, item);
+          else resetTimecode(entry);
+        }
+      });
+    });
     var scroll = new Lampa.Scroll({ mask: true, over: true, nopadding: true });
     var stack = [{ title: 'video', path: VIDEO_ROOT }];
     var requestId = 0;
@@ -1625,7 +1671,7 @@
         focusInfo(entry && !entry.folder ? entry : null);
       });
       if (entry && !entry.folder) {
-        item.on('hover:long', function () { showFileActions(entry, item[0]); });
+        item.on('hover:long', function () { enterPanel(entry, item[0]); });
       }
       item.on('hover:enter', function () {
         if (!pendingRemoval) action();
@@ -1761,6 +1807,9 @@
 
     function load(openSignIn) {
       cancelDurations();
+      panelEntry = null;
+      expanded = -1;
+      infoPanel.removeClass('syno-ds118--expand-info syno-ds118--expand-description');
       var id = ++requestId;
       pendingRemoval = null;
       var folder = stack[stack.length - 1];
@@ -1866,6 +1915,20 @@
       refreshProgress();
       clearInterval(progressTimer);
       progressTimer = setInterval(refreshProgress, 6000);
+      Lampa.Controller.add('syno_ds118_panel', {
+        toggle: function () { panelFocus(panelIndex); },
+        up: function () {
+          if (expanded >= 0 && panelIndex === expanded) { panelTargets[expanded][0].scrollTop -= 90; return; }
+          panelFocus(panelIndex >= 2 ? (expanded >= 0 ? expanded : 1) : 0);
+        },
+        down: function () {
+          if (expanded >= 0 && panelIndex === expanded) { panelTargets[expanded][0].scrollTop += 90; return; }
+          panelFocus(panelIndex === 0 ? 1 : panelIndex === 1 ? 2 : panelIndex);
+        },
+        left: function () { if (panelIndex === 3) panelFocus(2); else leavePanel(); },
+        right: function () { if (panelIndex === 2) panelFocus(3); },
+        back: function () { if (expanded >= 0) { var index = expanded; expandPanel(index); panelFocus(index); } else leavePanel(); }
+      });
       Lampa.Controller.add('content', {
         toggle: function () {
           updatePlayback();
