@@ -131,8 +131,20 @@
   function request(path, params, post, callback) {
     var host = origin;
     var url = host + '/webapi/' + path;
-    var body = post ? encode(params) : null;
-    if (!post) url += '?' + encode(params);
+    var body = null;
+    if (post) {
+      var fields = Object.assign({}, params);
+      if (fields._sid) {
+        var auth = { _sid: fields._sid };
+        if (fields.SynoToken) auth.SynoToken = fields.SynoToken;
+        url += '?' + encode(auth);
+        delete fields._sid;
+        delete fields.SynoToken;
+      }
+      body = encode(fields);
+    } else {
+      url += '?' + encode(params);
+    }
 
     var completed = false;
     function finish(error, data) {
