@@ -766,27 +766,6 @@
     return 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg);
   }
 
-  function nasLogoSvg() {
-    var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
-      '<defs>' +
-        '<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">' +
-          '<stop stop-color="#1a2744"/><stop offset="1" stop-color="#0d1526"/>' +
-        '</linearGradient>' +
-        '<linearGradient id="acc" x1="0" y1="0" x2="1" y2="1">' +
-          '<stop stop-color="#6eb6ff"/><stop offset="1" stop-color="#3d8bff"/>' +
-        '</linearGradient>' +
-      '</defs>' +
-      '<rect width="64" height="64" rx="12" fill="url(#bg)"/>' +
-      '<rect x="12" y="14" width="40" height="8" rx="2" fill="url(#acc)" opacity=".9"/>' +
-      '<rect x="12" y="26" width="40" height="8" rx="2" fill="url(#acc)" opacity=".75"/>' +
-      '<rect x="12" y="38" width="40" height="8" rx="2" fill="url(#acc)" opacity=".6"/>' +
-      '<circle cx="18" cy="18" r="1.6" fill="#fff"/>' +
-      '<circle cx="18" cy="30" r="1.6" fill="#fff"/>' +
-      '<circle cx="18" cy="42" r="1.6" fill="#fff"/>' +
-    '</svg>';
-    return 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg);
-  }
-
   function applyPoster(card, meta, fallbackTitle) {
     var title = meta && meta.title ? meta.title : fallbackTitle;
     card.find('.card__title').text(title);
@@ -1361,7 +1340,7 @@
     }
     if (window.__lan_media_home_media_button) return;
     try {
-      Lampa.Menu.addButton(nasLogoSvg(), 'QNAP TS-462', mainMenu);
+      Lampa.Menu.addButton('🗄️', 'QNAP TS-462', mainMenu);
       window.__lan_media_home_media_button = true;
       console.log('[LAN Media] ' + VERSION + ' loaded');
     } catch (e) {
