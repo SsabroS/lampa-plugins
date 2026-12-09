@@ -1199,14 +1199,24 @@
   }
 
   var kpMemo = {};
+  var kpDisk = null;
+  var kpDiskKey = 'syno_ds118_kp_full_v1';
   function lookupKP(entry, meta, done) {
     var parsed = cleanMediaName(entry.title, entry.path);
     var key = meta && meta.id ? 'tmdb:' + meta.id : parsed.query + '|' + parsed.year;
     if (kpMemo[key]) { if (Array.isArray(kpMemo[key])) kpMemo[key].push(done); else done(kpMemo[key]); return; }
+    if (!kpDisk) { kpDisk = setting(kpDiskKey, {}); if (!kpDisk || typeof kpDisk !== 'object' || Array.isArray(kpDisk)) kpDisk = {}; }
+    var saved = kpDisk[key];
+    if (saved && saved.data && Date.now() - saved.time < 2592000000) { kpMemo[key] = saved.data; done(saved.data); return; }
     kpMemo[key] = [done];
-    function finish(data) {
+    function finish(data, complete) {
       var callbacks = kpMemo[key];
-      if (data && !data.lookupError) kpMemo[key] = data; else delete kpMemo[key];
+      if (saved && saved.data && (!complete || (!data.facts.length && saved.data.facts.length))) { data = saved.data; complete = true; }
+      if (complete && data && !data.lookupError) {
+        kpMemo[key] = data;
+        kpDisk[key] = {time:Date.now(),data:{id:data.id,rating:data.rating,description:data.description,facts:data.facts}};
+        try { Lampa.Storage.set(kpDiskKey,kpDisk); } catch(e) {}
+      } else delete kpMemo[key];
       callbacks.forEach(function (cb) { cb(data); });
     }
     var queries = [];
@@ -1228,8 +1238,17 @@
             return !q.id && (!year || String(m.year) === String(year)) && [m.name,m.alternativeName,m.enName].concat((m.names || []).map(function(n){return n.name;})).some(function(n){return names.indexOf(normalizeTitle(n || '')) !== -1;});
           })[0];
           if (!match) { next(); return; }
-          if (!match.id) { finish(match); return; }
-          $.ajax({url:'https://api.poiskkino.dev/v1.4/movie/' + match.id, headers:{'X-API-KEY':'HNA5E8W-S574T1D-KEHTDS2-XAJQE2R'},dataType:'json',timeout:12000,success:function(full){finish(full || match);},error:function(){finish(match);}});
+          if (!match.id) { finish({rating:match.rating,description:match.description,factsUnavailable:true}); return; }
+          function details(attempt) {
+            function retry() {
+              if (attempt < 2) { setTimeout(function(){details(attempt+1);}, 1200 * (attempt+1)); return; }
+              finish({rating:match.rating,description:match.description,factsUnavailable:true});
+            }
+            $.ajax({url:'https://api.poiskkino.dev/v1.4/movie/' + match.id, headers:{'X-API-KEY':'HNA5E8W-S574T1D-KEHTDS2-XAJQE2R'},dataType:'json',timeout:12000,
+              success:function(full){if(full && Array.isArray(full.facts)) finish(full,true); else retry();},
+              error:retry});
+          }
+          details(0);
         },error:function(xhr,status){lastError={lookupError:'ПоискКино: ' + (xhr.status ? 'HTTP ' + xhr.status : status)};next();}
       });
     }
@@ -1523,7 +1542,7 @@
           if (kp.description) { content.text(kp.description); description.find('.syno-ds118__info-label').text('КиноПоиск · Описание'); }
           var items = (kp.facts || []).filter(function(f){return f && f.value && (!f.type || f.type === 'FACT');});
           trivia.empty();
-          if (!items.length) trivia.text('Интересные факты не найдены.');
+          if (!items.length) trivia.text(kp.factsUnavailable ? 'Не удалось загрузить факты. Повтори выбор фильма.' : 'Интересные факты не найдены.');
           function appendFact(f){trivia.append($('<p></p>').text(String(f.value).replace(/<[^>]*>/g,'')));}
           items.filter(function(f){return !f.spoiler;}).forEach(appendFact);
           var spoilers = items.filter(function(f){return f.spoiler;});
