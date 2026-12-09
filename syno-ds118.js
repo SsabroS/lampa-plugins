@@ -464,15 +464,20 @@
   }
 
   function playbackKey(timeline) {
-    return 'syno_ds118_progress:' + (timeline.profile || 0) + ':' + timeline.hash;
+    return 'storage_syno_ds118_progress_' + (timeline.profile || 0) + '_' + timeline.hash;
   }
 
   function readPlayback(timeline) {
+    var saved = setting(playbackKey(timeline), null);
     try {
-      return JSON.parse(window.localStorage.getItem(playbackKey(timeline)) || 'null');
-    } catch (e) {
-      return null;
-    }
+      var local = JSON.parse(window.localStorage.getItem(playbackKey(timeline)) || 'null');
+      var legacy = JSON.parse(window.localStorage.getItem(
+        'syno_ds118_progress:' + (timeline.profile || 0) + ':' + timeline.hash
+      ) || 'null');
+      if (local && (!saved || local.updated > saved.updated)) saved = local;
+      if (legacy && (!saved || legacy.updated > saved.updated)) saved = legacy;
+    } catch (e) {}
+    return saved;
   }
 
   function rememberPlayback(timeline, percent, time, duration) {
@@ -483,11 +488,17 @@
     var previous = readPlayback(timeline);
     if (time === 0 && percent === 0 && !previous) return;
     if (previous && previous.time === time && previous.duration === duration && previous.percent === percent) return;
-    try {
-      window.localStorage.setItem(playbackKey(timeline), JSON.stringify({
-        time: time, duration: duration, percent: percent, updated: Date.now()
-      }));
-    } catch (e) {}
+    var checkpoint = { time: time, duration: duration, percent: percent, updated: Date.now() };
+    try { window.localStorage.setItem(playbackKey(timeline), JSON.stringify(checkpoint)); } catch (e) {}
+    try { Lampa.Storage.set(playbackKey(timeline), checkpoint, true); } catch (e) {}
+  }
+
+  function checkpointPlayback() {
+    if (!activePlayback) return;
+    var current = Lampa.Timeline.view(activePlayback.hash);
+    if (current && Number(current.time) > 0) {
+      rememberPlayback(activePlayback, current.percent, current.time, current.duration);
+    }
   }
 
   function timelineFor(entry) {
@@ -521,7 +532,17 @@
     if (!events || typeof events.follow !== 'function' || window.__syno_ds118_checkpoints) return;
     window.__syno_ds118_checkpoints = true;
 
-    var timelineEvents = Lampa.Timeline && Lampa.Timeline.listener;
+    var timelineApi = Lampa.Timeline;
+    var updateTimeline = timelineApi && timelineApi.update;
+    if (typeof updateTimeline === 'function') {
+      timelineApi.update = function (data) {
+        if (activePlayback && data && String(data.hash) === String(activePlayback.hash)) {
+          rememberPlayback(activePlayback, data.percent, data.time, data.duration);
+        }
+        return updateTimeline.apply(this, arguments);
+      };
+    }
+    var timelineEvents = timelineApi && timelineApi.listener;
     if (timelineEvents && typeof timelineEvents.follow === 'function') {
       timelineEvents.follow('update', function (event) {
         var data = event && (event.data || event);
@@ -567,12 +588,19 @@
       savedPercent = Number(timeline.percent) || 0;
       timer = setInterval(save, 10000);
     });
-    events.follow('destroy', stop);
-    events.follow('close', stop);
+    function finishPlayback() {
+      stop();
+      checkpointPlayback();
+    }
+    events.follow('destroy', finishPlayback);
+    events.follow('close', finishPlayback);
     document.addEventListener('visibilitychange', function () {
-      if (document.hidden || document.visibilityState === 'hidden') save();
+      if (document.hidden || document.visibilityState === 'hidden') {
+        save();
+        checkpointPlayback();
+      }
     });
-    window.addEventListener('pagehide', save);
+    window.addEventListener('pagehide', finishPlayback);
   }
 
   function play(entry) {
@@ -1204,9 +1232,8 @@
       '.syno-ds118__title{display:block;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-height:2.5em;word-wrap:break-word;line-height:1.25;font-size:.85em}',
       '.syno-ds118__action .syno-ds118__title{display:inline-block;vertical-align:middle;margin:0;line-height:1.15;font-size:1em;max-height:none}',
       '.syno-ds118__rating{position:absolute;z-index:1;top:.42em;left:.42em;padding:.24em .42em;border-radius:.32em;background:#101b30;color:#f2f7ff;font-size:.68em;font-weight:700;line-height:1.15}',
-      '.syno-ds118__progress-slot{box-sizing:border-box;height:.78em;padding:.14em .38em .34em}',
-      '.syno-ds118__progress{display:none;height:.3em;border-radius:1em;background:#45526d;overflow:hidden}',
-      '.syno-ds118__progress.is-started{display:block}',
+      '.syno-ds118__progress-slot{display:block;box-sizing:border-box;height:.88em;padding:.16em .5em .34em}',
+      '.syno-ds118__progress{display:block;height:.38em;border-radius:1em;background:#45526d;overflow:hidden}',
       '.syno-ds118__watched{display:block;width:0;height:100%;background:#94dcff}',
       '.syno-ds118__status{padding:.6em .38em;color:#b9c8d9;font-size:.88em}',
       '.syno-ds118__info{display:none;position:absolute;top:3.65em;right:.8em;box-sizing:border-box;width:calc(30% - 1em);max-height:calc(100% - 4.4em);overflow:auto;padding:.85em;background:#172538;border:1px solid #30445e;border-radius:.6em}',
@@ -1440,9 +1467,9 @@
     }
 
     function updatePlayback() {
+      checkpointPlayback();
       fileCards.forEach(function (card) {
         var percent = viewedPercent(timelineFor(card.entry));
-        card.bar.toggleClass('is-started', percent !== null);
         card.fill.css('width', (percent === null ? 0 : Math.max(1, percent)) + '%');
         card.bar.attr('aria-valuenow', percent === null ? 0 : percent);
       });
@@ -1620,6 +1647,7 @@
       updatePlayback();
       Lampa.Controller.add('content', {
         toggle: function () {
+          updatePlayback();
           Lampa.Controller.collectionSet(scroll.render());
           Lampa.Controller.collectionFocus(last || false, scroll.render());
         },
