@@ -1309,7 +1309,7 @@
       '.syno-ds118--info .syno-ds118__info{display:flex}',
       '.syno-ds118__technical,.syno-ds118__description{box-sizing:border-box;min-height:0;overflow:auto;padding:.85em;background:#172538;border:1px solid #30445e;border-radius:.6em}',
       '.syno-ds118__panel-actions{display:flex;flex:0 0 auto;gap:.45em}.syno-ds118__panel-button{flex:1;min-width:0;padding:.65em .3em;text-align:center;background:#172538;border:1px solid #30445e;border-radius:.5em;font-size:1em;line-height:1.15;display:flex;align-items:center;justify-content:center;overflow-wrap:break-word}.syno-ds118__panel-button:first-child{color:#ffaaaa}.syno-ds118__info .selector.focus{box-shadow:inset 0 0 0 .14em #94dcff}.syno-ds118--expand-info .syno-ds118__technical{flex:1}.syno-ds118--expand-info .syno-ds118__description{display:none}.syno-ds118--expand-description .syno-ds118__technical{display:none}',
-      '.syno-ds118__technical{flex:0 0 38%}.syno-ds118__description{flex:1}.syno-ds118__overview{font-size:.85em;line-height:1.5;white-space:pre-wrap;overflow-wrap:break-word}',
+      '.syno-ds118__technical{flex:0 0 34%}.syno-ds118__description{flex:1}.syno-ds118__facts{flex:0 0 20%}.syno-ds118--expand-info .syno-ds118__facts,.syno-ds118--expand-description .syno-ds118__facts,.syno-ds118--expand-facts .syno-ds118__technical,.syno-ds118--expand-facts .syno-ds118__description:not(.syno-ds118__facts){display:none}.syno-ds118--expand-facts .syno-ds118__facts{flex:1}.syno-ds118__overview{font-size:.85em;line-height:1.5;white-space:pre-wrap;overflow-wrap:break-word}',
       '.syno-ds118__info-label{color:#a8dafa;font-size:.77em;font-weight:700}',
       '.syno-ds118__info-title{margin:.38em 0 .65em;font-weight:700;font-size:.96em;line-height:1.25;word-break:break-word}',
       '.syno-ds118__info-row{display:flex;align-items:baseline;border-top:1px solid #2b3d54;padding:.34em 0;font-size:.74em;line-height:1.4;overflow-wrap:break-word}',
@@ -1373,14 +1373,18 @@
     actions.append(removeButton, resetButton);
     info.addClass('selector');
     description.addClass('selector');
-    infoPanel.append(info, description, actions);
+    var facts = $('<div class="syno-ds118__description syno-ds118__facts selector"></div>');
+    facts.append($('<div class="syno-ds118__info-label"></div>').text('Знаете ли вы, что…'));
+    facts.append($('<div class="syno-ds118__overview"></div>').text('Источник фактов пока не подключён.'));
+    infoPanel.append(info, description, facts, actions);
     var panelEntry, panelItem, panelIndex = 0, expanded = -1;
-    var panelTargets = [info, description, removeButton, resetButton];
+    var panelTargets = [info, description, facts, removeButton, resetButton];
 
     function expandPanel(index) {
       expanded = expanded === index ? -1 : index;
       infoPanel.toggleClass('syno-ds118--expand-info', expanded === 0);
       infoPanel.toggleClass('syno-ds118--expand-description', expanded === 1);
+      infoPanel.toggleClass('syno-ds118--expand-facts', expanded === 2);
     }
     function panelFocus(index) {
       panelIndex = index;
@@ -1389,7 +1393,7 @@
     }
     function leavePanel() {
       expanded = -1;
-      infoPanel.removeClass('syno-ds118--expand-info syno-ds118--expand-description');
+      infoPanel.removeClass('syno-ds118--expand-info syno-ds118--expand-description syno-ds118--expand-facts');
       Lampa.Controller.toggle('content');
     }
     function enterPanel(entry, item) {
@@ -1404,11 +1408,11 @@
       target.on('hover:focus', function () { panelIndex = index; });
       target.on('hover:enter', function () {
         if (!panelEntry) return;
-        if (index < 2) { expandPanel(index); panelFocus(index); }
+        if (index < 3) { expandPanel(index); panelFocus(index); }
         else {
           var entry = panelEntry, item = panelItem;
           leavePanel();
-          if (index === 2) confirmRemoval(entry, item);
+          if (index === 3) confirmRemoval(entry, item);
           else resetTimecode(entry);
         }
       });
@@ -1809,7 +1813,7 @@
       cancelDurations();
       panelEntry = null;
       expanded = -1;
-      infoPanel.removeClass('syno-ds118--expand-info syno-ds118--expand-description');
+      infoPanel.removeClass('syno-ds118--expand-info syno-ds118--expand-description syno-ds118--expand-facts');
       var id = ++requestId;
       pendingRemoval = null;
       var folder = stack[stack.length - 1];
@@ -1919,14 +1923,14 @@
         toggle: function () { panelFocus(panelIndex); },
         up: function () {
           if (expanded >= 0 && panelIndex === expanded) { panelTargets[expanded][0].scrollTop -= 90; return; }
-          panelFocus(panelIndex >= 2 ? (expanded >= 0 ? expanded : 1) : 0);
+          panelFocus(panelIndex >= 3 ? (expanded >= 0 ? expanded : 2) : Math.max(0, panelIndex - 1));
         },
         down: function () {
           if (expanded >= 0 && panelIndex === expanded) { panelTargets[expanded][0].scrollTop += 90; return; }
-          panelFocus(panelIndex === 0 ? 1 : panelIndex === 1 ? 2 : panelIndex);
+          panelFocus(panelIndex < 3 ? panelIndex + 1 : panelIndex);
         },
-        left: function () { if (panelIndex === 3) panelFocus(2); else leavePanel(); },
-        right: function () { if (panelIndex === 2) panelFocus(3); },
+        left: function () { if (panelIndex === 4) panelFocus(3); else leavePanel(); },
+        right: function () { if (panelIndex === 3) panelFocus(4); },
         back: function () { if (expanded >= 0) { var index = expanded; expandPanel(index); panelFocus(index); } else leavePanel(); }
       });
       Lampa.Controller.add('content', {
