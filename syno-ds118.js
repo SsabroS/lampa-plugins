@@ -1191,11 +1191,35 @@
         var year = String(item.release_date || item.first_air_date || '').slice(0, 4);
         if (parsed.year && year) score += year === parsed.year ? 12 : -8;
         if (!best || score > best.score) {
-          best = { score: score, path: item.poster_path || '', kp: validRating(item.kp_rating || item.kinopoisk_rating), tmdb: validRating(item.vote_average), overview: /[а-яё]/i.test(item.overview || '') ? item.overview : '', title: item.title || item.name || '', year: year };
+          best = { id: item.id, score: score, path: item.poster_path || '', kp: validRating(item.kp_rating || item.kinopoisk_rating), tmdb: validRating(item.vote_average), overview: /[а-яё]/i.test(item.overview || '') ? item.overview : '', title: item.title || item.name || '', year: year };
         }
       });
     });
     return best;
+  }
+
+  var kpMemo = {};
+  function lookupKP(entry, meta, done) {
+    var parsed = cleanMediaName(entry.title, entry.path);
+    var key = meta && meta.id ? 'tmdb:' + meta.id : parsed.query + '|' + parsed.year;
+    if (kpMemo[key]) { if (Array.isArray(kpMemo[key])) kpMemo[key].push(done); else done(kpMemo[key]); return; }
+    kpMemo[key] = [done];
+    function finish(data) {
+      var callbacks = kpMemo[key];
+      if (data) kpMemo[key] = data; else delete kpMemo[key];
+      callbacks.forEach(function (cb) { cb(data); });
+    }
+    var query = meta && meta.id ? 'externalId.tmdb=' + encodeURIComponent(meta.id) : 'name=' + encodeURIComponent(parsed.query) + (parsed.year ? '&year=' + encodeURIComponent(parsed.year) : '');
+    $.ajax({url:'https://api.poiskkino.dev/v1.4/movie?limit=10&' + query, headers:{'X-API-KEY':'HNA5E8W-S574T1D-KEHTDS2-XAJQE2R'}, dataType:'json', timeout:12000,
+      success:function (result) {
+        var rows = result && result.docs || [];
+        var match = rows.filter(function (m) {
+          if (meta && meta.id) return m.externalId && String(m.externalId.tmdb) === String(meta.id);
+          return (!parsed.year || String(m.year) === String(parsed.year)) && [m.name,m.alternativeName,m.enName].some(function(n){return normalizeTitle(n || '') === normalizeTitle(parsed.query);});
+        })[0];
+        finish(match || null);
+      }, error:function(){finish(null);}
+    });
   }
 
   function validRating(value) {
@@ -1219,7 +1243,7 @@
     }
     var key = [parsed.type, normalizeTitle(parsed.query), parsed.year].join('|');
     var cached = posterCache[key];
-    if (cached && Object.prototype.hasOwnProperty.call(cached, 'meta') && (!cached.meta || Object.prototype.hasOwnProperty.call(cached.meta, 'overview')) &&
+    if (cached && Object.prototype.hasOwnProperty.call(cached, 'meta') && (!cached.meta || Object.prototype.hasOwnProperty.call(cached.meta, 'id')) &&
         Date.now() - cached.savedAt < (cached.meta ? 2592000000 : 1200000)) {
       callback(cached.meta);
       return;
@@ -1465,6 +1489,10 @@
     }
 
     function showDescription(entry) {
+      facts.empty();
+      facts.append($('<div class="syno-ds118__info-label"></div>').text('Знаете ли вы, что…'));
+      var trivia = $('<div class="syno-ds118__overview"></div>').text(entry ? 'Загрузка фактов…' : 'Выбери фильм.');
+      facts.append(trivia);
       description.empty();
       description.append($('<div class="syno-ds118__info-label"></div>').text('TMDB · Описание'));
       var content = $('<div class="syno-ds118__overview"></div>').text(entry ? 'Загрузка описания…' : 'Выбери фильм.');
@@ -1475,6 +1503,15 @@
         if (current !== requestId || focusedFile !== entry) return;
         if (meta && meta.title) content.before($('<div class="syno-ds118__info-title"></div>').text(meta.title + (meta.year ? ' (' + meta.year + ')' : '')));
         content.text(meta && meta.overview ? meta.overview : 'Описание на русском не найдено.');
+        lookupKP(entry, meta, function (kp) {
+          if (current !== requestId || focusedFile !== entry) return;
+          if (!kp) { trivia.text('КиноПоиск недоступен или фильм не найден.'); return; }
+          if (kp.description) { content.text(kp.description); description.find('.syno-ds118__info-label').text('КиноПоиск · Описание'); }
+          var items = (kp.facts || []).filter(function(f){return f && f.value && !f.spoiler && (!f.type || f.type === 'FACT');});
+          trivia.empty();
+          if (!items.length) trivia.text('Интересные факты не найдены.');
+          items.forEach(function(f){trivia.append($('<p></p>').text(String(f.value).replace(/<[^>]*>/g,'')));});
+        });
       });
     }
 
@@ -1751,6 +1788,11 @@
               (meta.kp ? 'КП ' : 'TMDB ') + (meta.kp || meta.tmdb).toFixed(1)
             ));
           }
+          lookupKP(card.entry, meta, function (kp) {
+            if (!isCurrent() || !kp) return;
+            var rating = validRating(kp.rating && kp.rating.kp);
+            if (rating) { card.poster.find('.syno-ds118__rating').remove(); card.poster.append($('<span class="syno-ds118__rating"></span>').text('КП ' + rating.toFixed(1))); }
+          });
           if (meta && meta.path) {
             var url;
             try { url = Lampa.Api.img(meta.path); } catch (e) {}
