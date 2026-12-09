@@ -1534,9 +1534,12 @@
 
     function focusInfo(entry) {
       if (focusedFile === entry && activeProbe && !activeProbe.cancelled) return;
+      var changedFile = focusedFile !== entry;
       focusedFile = entry;
       cancelInfo();
+      if (changedFile) { info.scrollTop(0); description.scrollTop(0); facts.scrollTop(0); }
       showDescription(entry);
+      if (changedFile) { info.scrollTop(0); description.scrollTop(0); facts.scrollTop(0); }
       if (!mediaInfoEnabled() || !fileCards.length) return;
       if (!entry) {
         showInfo(null, [], 'Выбери видео, чтобы увидеть характеристики.');
