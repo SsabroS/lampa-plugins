@@ -1206,7 +1206,7 @@
     kpMemo[key] = [done];
     function finish(data) {
       var callbacks = kpMemo[key];
-      if (data) kpMemo[key] = data; else delete kpMemo[key];
+      if (data && !data.lookupError) kpMemo[key] = data; else delete kpMemo[key];
       callbacks.forEach(function (cb) { cb(data); });
     }
     var query = meta && meta.id ? 'externalId.tmdb=' + encodeURIComponent(meta.id) : 'name=' + encodeURIComponent(parsed.query) + (parsed.year ? '&year=' + encodeURIComponent(parsed.year) : '');
@@ -1218,7 +1218,7 @@
           return (!parsed.year || String(m.year) === String(parsed.year)) && [m.name,m.alternativeName,m.enName].some(function(n){return normalizeTitle(n || '') === normalizeTitle(parsed.query);});
         })[0];
         finish(match || null);
-      }, error:function(){finish(null);}
+      }, error:function(xhr,status){finish({lookupError:'ПоискКино: ' + (xhr.status ? 'HTTP ' + xhr.status : status === 'timeout' ? 'превышено время ожидания' : 'ошибка сети или CORS')});}
     });
   }
 
@@ -1333,7 +1333,7 @@
       '.syno-ds118--info .syno-ds118__info{display:flex}',
       '.syno-ds118__technical,.syno-ds118__description{box-sizing:border-box;min-height:0;overflow:auto;padding:.85em;background:#172538;border:1px solid #30445e;border-radius:.6em}',
       '.syno-ds118__panel-actions{display:flex;flex:0 0 auto;gap:.45em}.syno-ds118__panel-button{flex:1;min-width:0;padding:.65em .3em;text-align:center;background:#172538;border:1px solid #30445e;border-radius:.5em;font-size:1em;line-height:1.15;display:flex;align-items:center;justify-content:center;overflow-wrap:break-word}.syno-ds118__panel-button:first-child{color:#ffaaaa}.syno-ds118__info .selector.focus{box-shadow:inset 0 0 0 .14em #94dcff}.syno-ds118--expand-info .syno-ds118__technical{flex:1}.syno-ds118--expand-info .syno-ds118__description{display:none}.syno-ds118--expand-description .syno-ds118__technical{display:none}',
-      '.syno-ds118__technical{flex:0 0 34%}.syno-ds118__description{flex:1}.syno-ds118__facts{flex:0 0 20%}.syno-ds118--expand-info .syno-ds118__facts,.syno-ds118--expand-description .syno-ds118__facts,.syno-ds118--expand-facts .syno-ds118__technical,.syno-ds118--expand-facts .syno-ds118__description:not(.syno-ds118__facts){display:none}.syno-ds118--expand-facts .syno-ds118__facts{flex:1}.syno-ds118__overview{font-size:.9em;line-height:1.5;white-space:pre-wrap;overflow-wrap:break-word}',
+      '.syno-ds118__technical{flex:45 1 0}.syno-ds118__description{flex:35 1 0}.syno-ds118__facts{flex:20 1 0}.syno-ds118__spoiler{border-top:1px dashed #e6b45e;color:#e6b45e;margin-top:1em;padding-top:.7em;font-weight:bold}.syno-ds118--expand-info .syno-ds118__facts,.syno-ds118--expand-description .syno-ds118__facts,.syno-ds118--expand-facts .syno-ds118__technical,.syno-ds118--expand-facts .syno-ds118__description:not(.syno-ds118__facts){display:none}.syno-ds118--expand-facts .syno-ds118__facts{flex:1}.syno-ds118__overview{font-size:.9em;line-height:1.5;white-space:pre-wrap;overflow-wrap:break-word}',
       '.syno-ds118__info-label{color:#a8dafa;font-size:.77em;font-weight:700}',
       '.syno-ds118__info-title{margin:.38em 0 .65em;font-weight:700;font-size:.96em;line-height:1.25;word-break:break-word}',
       '.syno-ds118__info-row{display:flex;align-items:baseline;border-top:1px solid #2b3d54;padding:.34em 0;font-size:.74em;line-height:1.4;overflow-wrap:break-word}',
@@ -1505,12 +1505,15 @@
         content.text(meta && meta.overview ? meta.overview : 'Описание на русском не найдено.');
         lookupKP(entry, meta, function (kp) {
           if (current !== requestId || focusedFile !== entry) return;
-          if (!kp) { trivia.text('КиноПоиск недоступен или фильм не найден.'); return; }
+          if (!kp || kp.lookupError) { trivia.text(kp && kp.lookupError ? kp.lookupError : 'Фильм не найден в ПоискКино.'); return; }
           if (kp.description) { content.text(kp.description); description.find('.syno-ds118__info-label').text('КиноПоиск · Описание'); }
-          var items = (kp.facts || []).filter(function(f){return f && f.value && !f.spoiler && (!f.type || f.type === 'FACT');});
+          var items = (kp.facts || []).filter(function(f){return f && f.value && (!f.type || f.type === 'FACT');});
           trivia.empty();
           if (!items.length) trivia.text('Интересные факты не найдены.');
-          items.forEach(function(f){trivia.append($('<p></p>').text(String(f.value).replace(/<[^>]*>/g,'')));});
+          function appendFact(f){trivia.append($('<p></p>').text(String(f.value).replace(/<[^>]*>/g,'')));}
+          items.filter(function(f){return !f.spoiler;}).forEach(appendFact);
+          var spoilers = items.filter(function(f){return f.spoiler;});
+          if (spoilers.length) { trivia.append($('<div class="syno-ds118__spoiler"></div>').text('Внимание! Далее спойлеры')); spoilers.forEach(appendFact); }
         });
       });
     }
