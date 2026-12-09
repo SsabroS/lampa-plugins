@@ -1209,17 +1209,31 @@
       if (data && !data.lookupError) kpMemo[key] = data; else delete kpMemo[key];
       callbacks.forEach(function (cb) { cb(data); });
     }
-    var query = meta && meta.id ? 'externalId.tmdb=' + encodeURIComponent(meta.id) : 'name=' + encodeURIComponent(parsed.query) + (parsed.year ? '&year=' + encodeURIComponent(parsed.year) : '');
-    $.ajax({url:'https://api.poiskkino.dev/v1.4/movie?limit=10&' + query, headers:{'X-API-KEY':'HNA5E8W-S574T1D-KEHTDS2-XAJQE2R'}, dataType:'json', timeout:12000,
-      success:function (result) {
-        var rows = result && result.docs || [];
-        var match = rows.filter(function (m) {
-          if (meta && meta.id) return m.externalId && String(m.externalId.tmdb) === String(meta.id);
-          return (!parsed.year || String(m.year) === String(parsed.year)) && [m.name,m.alternativeName,m.enName].some(function(n){return normalizeTitle(n || '') === normalizeTitle(parsed.query);});
-        })[0];
-        finish(match || null);
-      }, error:function(xhr,status){finish({lookupError:'ПоискКино: ' + (xhr.status ? 'HTTP ' + xhr.status : status === 'timeout' ? 'превышено время ожидания' : 'ошибка сети или CORS')});}
+    var queries = [];
+    if (meta && meta.id) queries.push({path:'movie?limit=10&externalId.tmdb=' + encodeURIComponent(meta.id), id:true});
+    [meta && meta.title, parsed.query].forEach(function(name){
+      if (name && !queries.some(function(q){return q.name === name;})) queries.push({path:'movie/search?limit=20&query=' + encodeURIComponent(name),name:name});
     });
+    var pos = 0, lastError = null;
+    function next() {
+      if (pos >= queries.length) { finish(lastError); return; }
+      var q = queries[pos++];
+      $.ajax({url:'https://api.poiskkino.dev/v1.4/' + q.path, headers:{'X-API-KEY':'HNA5E8W-S574T1D-KEHTDS2-XAJQE2R'}, dataType:'json', timeout:12000,
+        success:function(result){
+          var rows = result && result.docs || [];
+          var names = [parsed.query,meta && meta.title].filter(Boolean).map(normalizeTitle);
+          var year = parsed.year || (meta && meta.year);
+          var match = rows.filter(function(m){
+            if (meta && meta.id && m.externalId && String(m.externalId.tmdb) === String(meta.id)) return true;
+            return !q.id && (!year || String(m.year) === String(year)) && [m.name,m.alternativeName,m.enName].concat((m.names || []).map(function(n){return n.name;})).some(function(n){return names.indexOf(normalizeTitle(n || '')) !== -1;});
+          })[0];
+          if (!match) { next(); return; }
+          if (!match.id) { finish(match); return; }
+          $.ajax({url:'https://api.poiskkino.dev/v1.4/movie/' + match.id, headers:{'X-API-KEY':'HNA5E8W-S574T1D-KEHTDS2-XAJQE2R'},dataType:'json',timeout:12000,success:function(full){finish(full || match);},error:function(){finish(match);}});
+        },error:function(xhr,status){lastError={lookupError:'ПоискКино: ' + (xhr.status ? 'HTTP ' + xhr.status : status)};next();}
+      });
+    }
+    next();
   }
 
   function validRating(value) {
