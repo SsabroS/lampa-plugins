@@ -1191,7 +1191,7 @@
         var year = String(item.release_date || item.first_air_date || '').slice(0, 4);
         if (parsed.year && year) score += year === parsed.year ? 12 : -8;
         if (!best || score > best.score) {
-          best = { score: score, path: item.poster_path || '', kp: validRating(item.kp_rating || item.kinopoisk_rating), tmdb: validRating(item.vote_average) };
+          best = { score: score, path: item.poster_path || '', kp: validRating(item.kp_rating || item.kinopoisk_rating), tmdb: validRating(item.vote_average), overview: /[а-яё]/i.test(item.overview || '') ? item.overview : '', title: item.title || item.name || '', year: year };
         }
       });
     });
@@ -1219,7 +1219,7 @@
     }
     var key = [parsed.type, normalizeTitle(parsed.query), parsed.year].join('|');
     var cached = posterCache[key];
-    if (cached && Object.prototype.hasOwnProperty.call(cached, 'meta') &&
+    if (cached && Object.prototype.hasOwnProperty.call(cached, 'meta') && (!cached.meta || Object.prototype.hasOwnProperty.call(cached.meta, 'overview')) &&
         Date.now() - cached.savedAt < (cached.meta ? 2592000000 : 1200000)) {
       callback(cached.meta);
       return;
@@ -1251,7 +1251,7 @@
     try {
       var tmdb = Lampa.Api.sources && Lampa.Api.sources.tmdb;
       if (tmdb && typeof tmdb.get === 'function') {
-        tmdb.get('search/' + parsed.type, { query: parsed.query }, function (result) {
+        tmdb.get('search/' + parsed.type, { query: parsed.query, language: 'ru-RU' }, function (result) {
           var grouped = {};
           grouped[parsed.type] = result;
           finish(matchPoster(grouped, parsed));
@@ -1305,8 +1305,10 @@
       '.syno-ds118__progress{display:block;height:.38em;border-radius:1em;background:#45526d;overflow:hidden}',
       '.syno-ds118__watched{display:block;width:0;height:100%;background:#94dcff}',
       '.syno-ds118__status{padding:.6em .38em;color:#b9c8d9;font-size:.88em}',
-      '.syno-ds118__info{display:none;position:absolute;top:3.65em;right:.8em;box-sizing:border-box;width:calc(30% - 1em);max-height:calc(100% - 4.4em);overflow:auto;padding:.85em;background:#172538;border:1px solid #30445e;border-radius:.6em}',
-      '.syno-ds118--info .syno-ds118__info{display:block}',
+      '.syno-ds118__info{display:none;position:absolute;top:3.65em;right:.8em;box-sizing:border-box;width:calc(30% - 1em);height:calc(100% - 4.4em);overflow:hidden;flex-direction:column;gap:.6em}',
+      '.syno-ds118--info .syno-ds118__info{display:flex}',
+      '.syno-ds118__technical,.syno-ds118__description{box-sizing:border-box;min-height:0;overflow:auto;padding:.85em;background:#172538;border:1px solid #30445e;border-radius:.6em}',
+      '.syno-ds118__technical{flex:0 0 42%}.syno-ds118__description{flex:1}.syno-ds118__overview{font-size:.85em;line-height:1.5;white-space:pre-wrap;overflow-wrap:break-word}',
       '.syno-ds118__info-label{color:#a8dafa;font-size:.77em;font-weight:700}',
       '.syno-ds118__info-title{margin:.38em 0 .65em;font-weight:700;font-size:.96em;line-height:1.25;word-break:break-word}',
       '.syno-ds118__info-row{display:flex;align-items:baseline;border-top:1px solid #2b3d54;padding:.34em 0;font-size:.74em;line-height:1.4;overflow-wrap:break-word}',
@@ -1361,7 +1363,10 @@
     var top = $('<div class="syno-ds118__top"></div>');
     var heading = $('<div class="syno-ds118__head"></div>');
     var body = $('<div class="syno-ds118__body"></div>');
-    var info = $('<aside class="syno-ds118__info"></aside>');
+    var infoPanel = $('<aside class="syno-ds118__info"></aside>');
+    var info = $('<div class="syno-ds118__technical"></div>');
+    var description = $('<div class="syno-ds118__description"></div>');
+    infoPanel.append(info, description);
     var scroll = new Lampa.Scroll({ mask: true, over: true, nopadding: true });
     var stack = [{ title: 'video', path: VIDEO_ROOT }];
     var requestId = 0;
@@ -1409,10 +1414,25 @@
       screen.toggleClass('syno-ds118--info', mediaInfoEnabled() && fileCards.length > 0);
     }
 
+    function showDescription(entry) {
+      description.empty();
+      description.append($('<div class="syno-ds118__info-label"></div>').text('TMDB · Описание'));
+      var content = $('<div class="syno-ds118__overview"></div>').text(entry ? 'Загрузка описания…' : 'Выбери фильм.');
+      description.append(content);
+      if (!entry) return;
+      var current = requestId;
+      findPoster(entry, function (meta) {
+        if (current !== requestId || focusedFile !== entry) return;
+        if (meta && meta.title) content.before($('<div class="syno-ds118__info-title"></div>').text(meta.title + (meta.year ? ' (' + meta.year + ')' : '')));
+        content.text(meta && meta.overview ? meta.overview : 'Описание на русском не найдено.');
+      });
+    }
+
     function focusInfo(entry) {
       if (focusedFile === entry && activeProbe && !activeProbe.cancelled) return;
       focusedFile = entry;
       cancelInfo();
+      showDescription(entry);
       if (!mediaInfoEnabled() || !fileCards.length) return;
       if (!entry) {
         showInfo(null, [], 'Выбери видео, чтобы увидеть характеристики.');
@@ -1746,6 +1766,7 @@
       var folder = stack[stack.length - 1];
       last = false;
       focusedFile = null;
+      showDescription(null);
       fileCards = [];
       cancelInfo();
       applyInfoLayout();
@@ -1831,7 +1852,7 @@
 
     this.create = function () {
       top.append(heading);
-      screen.append(top).append(scroll.render().addClass('syno-ds118__scroll')).append(info);
+      screen.append(top).append(scroll.render().addClass('syno-ds118__scroll')).append(infoPanel);
       scroll.append(body);
       scroll.minus(top);
       load(!!rememberedLogin());
