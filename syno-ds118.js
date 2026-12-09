@@ -1014,6 +1014,10 @@
     if (!url || !entry.size) return Promise.reject(new Error('DSM не сообщил размер видео.'));
     var cached = mediaCache.filter(function (item) { return item.key === cacheKey; })[0];
     if (cached) return Promise.resolve(cached.rows);
+    if (mediaDiskEnabled() && entry.modified) {
+      var disk = setting('syno_media_rows_v1', {});
+      if (disk && disk[cacheKey] && Array.isArray(disk[cacheKey].rows)) return Promise.resolve(disk[cacheKey].rows);
+    }
 
     function active() {
       if (state.cancelled) throw new Error('Чтение прервано.');
@@ -1061,6 +1065,13 @@
       if (!rows.length) throw new Error('В этом файле не удалось прочитать дорожки.');
       mediaCache.push({ key: cacheKey, rows: rows });
       if (mediaCache.length > 40) mediaCache.shift();
+      if (mediaDiskEnabled() && entry.modified) {
+        var disk = setting('syno_media_rows_v1', {}) || {};
+        disk[cacheKey]={rows:rows,time:Date.now()};
+        var keys=Object.keys(disk).sort(function(a,b){return disk[b].time-disk[a].time;});
+        keys.slice(500).forEach(function(k){delete disk[k];});
+        try{Lampa.Storage.set('syno_media_rows_v1',disk);}catch(e){}
+      }
       return rows;
     });
   }
@@ -1198,6 +1209,12 @@
     return best;
   }
 
+  function optNumber(key, fallback, allowed) { var n=Number(setting('syno_opt_'+key,fallback)); return allowed.indexOf(n)>=0?n:fallback; }
+  function factsDelay(){return optNumber('facts_delay',2,[0,1,2,3,5,10]);}
+  function kpDays(){return optNumber('kp_days',90,[7,30,60,90,180,365]);}
+  function kpParallel(){return optNumber('parallel',2,[1,2,3,4]);}
+  function kpPause(){return optNumber('pause',60,[15,30,60,120,360,1440]);}
+  function mediaDiskEnabled(){return setting('syno_opt_media_disk',true)!==false;}
   var kpDisk=null,kpQueue=[],kpActive=0,kpBlocked=0,kpPending={};
   var kpDiskKey='syno_ds118_kp_full_v1';
   function kpRequest(path,ok,fail,priority){
@@ -1206,14 +1223,14 @@
     kpPump();
   }
   function kpPump(){
-    while(kpActive<2&&kpQueue.length){
+    while(kpActive<kpParallel()&&kpQueue.length){
       var job=kpQueue.shift();
       if(Date.now()<kpBlocked){job.fail({status:403},'quota');continue;}
       kpActive++;
       (function(j){
         $.ajax({url:'https://api.poiskkino.dev/v1.4/'+j.path,headers:{'X-API-KEY':'HNA5E8W-S574T1D-KEHTDS2-XAJQE2R'},dataType:'json',timeout:12000,
           success:function(data){kpActive--;j.ok(data);kpPump();},
-          error:function(xhr,status){kpActive--;if(xhr.status===403||xhr.status===429){kpBlocked=Date.now()+3600000;try{Lampa.Storage.set('syno_kp_blocked_until',kpBlocked);}catch(e){}}j.fail(xhr,status);kpPump();}
+          error:function(xhr,status){kpActive--;if(xhr.status===403||xhr.status===429){kpBlocked=Date.now()+kpPause()*60000;try{Lampa.Storage.set('syno_kp_blocked_until',kpBlocked);}catch(e){}}j.fail(xhr,status);kpPump();}
         });
       })(job);
     }
@@ -1222,7 +1239,7 @@
     var parsed=cleanMediaName(entry.title,entry.path),key=meta&&meta.id?'tmdb:'+meta.id:parsed.query+'|'+parsed.year;
     if(!kpDisk){kpDisk=setting(kpDiskKey,{});if(!kpDisk||typeof kpDisk!=='object'||Array.isArray(kpDisk))kpDisk={};kpBlocked=Number(setting('syno_kp_blocked_until',0))||0;}
     var saved=kpDisk[key],data=saved&&saved.data;
-    if(data&&Date.now()-saved.time<7776000000&&(ratingOnly||Array.isArray(data.facts))){done(data);return;}
+    if(data&&Date.now()-saved.time<kpDays()*86400000&&(ratingOnly||Array.isArray(data.facts))){done(data);return;}
     var pk=key+(ratingOnly?'|rating':'|full');
     if(kpPending[pk]){kpPending[pk].push(done);return;}kpPending[pk]=[done];
     function store(v,full){
@@ -1477,7 +1494,7 @@
     var started = false;
     var last = false;
     var fileCards = [];
-    var infoTimer = null;
+    var infoTimer = null, factsTimer = null;
     var activeProbe;
     var focusedFile;
     var pendingRemoval;
@@ -1492,6 +1509,8 @@
 
     function cancelInfo() {
       clearTimeout(infoTimer);
+      clearTimeout(factsTimer);
+      factsTimer = null;
       infoTimer = null;
       if (activeProbe) {
         activeProbe.cancelled = true;
@@ -1533,6 +1552,8 @@
         if (current !== requestId || focusedFile !== entry) return;
         if (meta && meta.title) content.before($('<div class="syno-ds118__info-title"></div>').text(meta.title + (meta.year ? ' (' + meta.year + ')' : '')));
         content.text(meta && meta.overview ? meta.overview : 'Описание на русском не найдено.');
+        factsTimer = setTimeout(function () {
+        if (current !== requestId || focusedFile !== entry) return;
         lookupKP(entry, meta, function (kp) {
           if (current !== requestId || focusedFile !== entry) return;
           if (!kp || kp.lookupError) { trivia.text(kp && kp.lookupError ? kp.lookupError : 'Фильм не найден в ПоискКино.'); return; }
@@ -1545,6 +1566,7 @@
           var spoilers = items.filter(function(f){return f.spoiler;});
           if (spoilers.length) { trivia.append($('<div class="syno-ds118__spoiler"></div>').text('Внимание! Далее спойлеры')); spoilers.forEach(appendFact); }
         });
+        }, factsDelay()*1000);
       });
     }
 
@@ -2042,6 +2064,19 @@
     Lampa.Activity.push({ url: '', title: TITLE, component: COMPONENT, page: 1, synoResetProgress: resetMode === true });
   }
 
+  function showOptimization(){
+    function choose(title,key,values,current,suffix){
+      return function(){Lampa.Select.show({title:title,items:values.map(function(v){return {title:v+suffix,value:v,selected:v===current};}),onSelect:function(item){if(item)saveSetting('syno_opt_'+key,item.value);showOptimization();},onBack:showOptimization});};
+    }
+    Lampa.Select.show({title:'SYNO — Оптимизация',items:[
+      {title:'Задержка фактов',subtitle:factsDelay()+' сек.',action:choose('Задержка фактов','facts_delay',[0,1,2,3,5,10],factsDelay(),' сек.')},
+      {title:'Срок кеша КиноПоиска',subtitle:kpDays()+' дней',action:choose('Срок кеша','kp_days',[7,30,60,90,180,365],kpDays(),' дней')},
+      {title:'Параллельные запросы',subtitle:String(kpParallel()),action:choose('Параллельные запросы','parallel',[1,2,3,4],kpParallel(),'')},
+      {title:'Пауза при 403/429',subtitle:kpPause()+' мин.',action:choose('Пауза API','pause',[15,30,60,120,360,1440],kpPause(),' мин.')},
+      {title:'Постоянный кеш MediaInfo',checkbox:true,checked:mediaDiskEnabled(),onCheck:function(item){saveSetting('syno_opt_media_disk',!!item.checked);}},
+      {title:'Статистика кеша',action:function(){var k=setting(kpDiskKey,{})||{},m=setting('syno_media_rows_v1',{})||{};Lampa.Noty.show('КиноПоиск: '+Object.keys(k).length+' · MediaInfo: '+Object.keys(m).length);showOptimization();}}
+    ],onSelect:function(item){if(item&&item.action)item.action();},onBack:showSettings});
+  }
   function showSettings() {
     function editDelay() {
       Lampa.Select.show({
@@ -2078,6 +2113,7 @@
           onCheck: function (item) { saveSetting(INFO_ENABLED_KEY, !!item.checked); }
         },
         { title: 'Задержка MediaInfo', subtitle: mediaInfoDelay() + ' сек.', action: editDelay },
+        { title: 'Оптимизация', action: showOptimization },
         { title: 'Сбросить тайм-код фильма', action: function () { openLibrary(true); } },
         { title: 'Адрес Synology', subtitle: origin, action: function () { editAddress(showSettings); } },
         { title: 'Сменить учётную запись', action: function () {
