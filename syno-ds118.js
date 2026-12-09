@@ -1198,59 +1198,56 @@
     return best;
   }
 
-  var kpMemo = {};
-  var kpDisk = null;
-  var kpDiskKey = 'syno_ds118_kp_full_v1';
-  function lookupKP(entry, meta, done) {
-    var parsed = cleanMediaName(entry.title, entry.path);
-    var key = meta && meta.id ? 'tmdb:' + meta.id : parsed.query + '|' + parsed.year;
-    if (kpMemo[key]) { if (Array.isArray(kpMemo[key])) kpMemo[key].push(done); else done(kpMemo[key]); return; }
-    if (!kpDisk) { kpDisk = setting(kpDiskKey, {}); if (!kpDisk || typeof kpDisk !== 'object' || Array.isArray(kpDisk)) kpDisk = {}; }
-    var saved = kpDisk[key];
-    if (saved && saved.data && Date.now() - saved.time < 2592000000) { kpMemo[key] = saved.data; done(saved.data); return; }
-    kpMemo[key] = [done];
-    function finish(data, complete) {
-      var callbacks = kpMemo[key];
-      if (saved && saved.data && (!complete || (!data.facts.length && saved.data.facts.length))) { data = saved.data; complete = true; }
-      if (complete && data && !data.lookupError) {
-        kpMemo[key] = data;
-        kpDisk[key] = {time:Date.now(),data:{id:data.id,rating:data.rating,description:data.description,facts:data.facts}};
-        try { Lampa.Storage.set(kpDiskKey,kpDisk); } catch(e) {}
-      } else delete kpMemo[key];
-      callbacks.forEach(function (cb) { cb(data); });
+  var kpDisk=null,kpQueue=[],kpActive=0,kpBlocked=0,kpPending={};
+  var kpDiskKey='syno_ds118_kp_full_v1';
+  function kpRequest(path,ok,fail,priority){
+    var job={path:path,ok:ok,fail:fail};
+    if(priority)kpQueue.unshift(job);else kpQueue.push(job);
+    kpPump();
+  }
+  function kpPump(){
+    while(kpActive<2&&kpQueue.length){
+      var job=kpQueue.shift();
+      if(Date.now()<kpBlocked){job.fail({status:403},'quota');continue;}
+      kpActive++;
+      (function(j){
+        $.ajax({url:'https://api.poiskkino.dev/v1.4/'+j.path,headers:{'X-API-KEY':'HNA5E8W-S574T1D-KEHTDS2-XAJQE2R'},dataType:'json',timeout:12000,
+          success:function(data){kpActive--;j.ok(data);kpPump();},
+          error:function(xhr,status){kpActive--;if(xhr.status===403||xhr.status===429){kpBlocked=Date.now()+3600000;try{Lampa.Storage.set('syno_kp_blocked_until',kpBlocked);}catch(e){}}j.fail(xhr,status);kpPump();}
+        });
+      })(job);
     }
-    var queries = [];
-    if (meta && meta.id) queries.push({path:'movie?limit=10&externalId.tmdb=' + encodeURIComponent(meta.id), id:true});
-    [meta && meta.title, parsed.query].forEach(function(name){
-      if (name && !queries.some(function(q){return q.name === name;})) queries.push({path:'movie/search?limit=20&query=' + encodeURIComponent(name),name:name});
-    });
-    var pos = 0, lastError = null;
-    function next() {
-      if (pos >= queries.length) { finish(lastError); return; }
-      var q = queries[pos++];
-      $.ajax({url:'https://api.poiskkino.dev/v1.4/' + q.path, headers:{'X-API-KEY':'HNA5E8W-S574T1D-KEHTDS2-XAJQE2R'}, dataType:'json', timeout:12000,
-        success:function(result){
-          var rows = result && result.docs || [];
-          var names = [parsed.query,meta && meta.title].filter(Boolean).map(normalizeTitle);
-          var year = parsed.year || (meta && meta.year);
-          var match = rows.filter(function(m){
-            if (meta && meta.id && m.externalId && String(m.externalId.tmdb) === String(meta.id)) return true;
-            return !q.id && (!year || String(m.year) === String(year)) && [m.name,m.alternativeName,m.enName].concat((m.names || []).map(function(n){return n.name;})).some(function(n){return names.indexOf(normalizeTitle(n || '')) !== -1;});
-          })[0];
-          if (!match) { next(); return; }
-          if (!match.id) { finish({rating:match.rating,description:match.description,factsUnavailable:true}); return; }
-          function details(attempt) {
-            function retry() {
-              if (attempt < 2) { setTimeout(function(){details(attempt+1);}, 1200 * (attempt+1)); return; }
-              finish({rating:match.rating,description:match.description,factsUnavailable:true});
-            }
-            $.ajax({url:'https://api.poiskkino.dev/v1.4/movie/' + match.id, headers:{'X-API-KEY':'HNA5E8W-S574T1D-KEHTDS2-XAJQE2R'},dataType:'json',timeout:12000,
-              success:function(full){if(full && Array.isArray(full.facts)) finish(full,true); else retry();},
-              error:retry});
-          }
-          details(0);
-        },error:function(xhr,status){lastError={lookupError:'ПоискКино: ' + (xhr.status ? 'HTTP ' + xhr.status : status)};next();}
-      });
+  }
+  function lookupKP(entry,meta,done,ratingOnly){
+    var parsed=cleanMediaName(entry.title,entry.path),key=meta&&meta.id?'tmdb:'+meta.id:parsed.query+'|'+parsed.year;
+    if(!kpDisk){kpDisk=setting(kpDiskKey,{});if(!kpDisk||typeof kpDisk!=='object'||Array.isArray(kpDisk))kpDisk={};kpBlocked=Number(setting('syno_kp_blocked_until',0))||0;}
+    var saved=kpDisk[key],data=saved&&saved.data;
+    if(data&&Date.now()-saved.time<7776000000&&(ratingOnly||Array.isArray(data.facts))){done(data);return;}
+    var pk=key+(ratingOnly?'|rating':'|full');
+    if(kpPending[pk]){kpPending[pk].push(done);return;}kpPending[pk]=[done];
+    function store(v,full){
+      var p=kpDisk[key]&&kpDisk[key].data||{},m={id:v.id||p.id,rating:v.rating||p.rating,description:v.description||p.description};
+      if(full&&Array.isArray(v.facts)&&(v.facts.length||!Array.isArray(p.facts)))m.facts=v.facts;else if(Array.isArray(p.facts))m.facts=p.facts;
+      kpDisk[key]={time:Date.now(),data:m};try{Lampa.Storage.set(kpDiskKey,kpDisk);}catch(e){}return m;
+    }
+    function finish(v){var c=kpPending[pk]||[];delete kpPending[pk];c.forEach(function(cb){cb(v);});}
+    function unavailable(xhr,status){var c=kpDisk[key]&&kpDisk[key].data;if(c){if(ratingOnly||Array.isArray(c.facts))finish(c);else finish({rating:c.rating,description:c.description,factsUnavailable:true});}else finish({lookupError:'ПоискКино: '+(xhr.status?'HTTP '+xhr.status:status)});}
+    function details(id,attempt){
+      kpRequest('movie/'+id,function(v){if(v&&Array.isArray(v.facts))finish(store(v,true));else if(attempt<2)setTimeout(function(){details(id,attempt+1);},1200*(attempt+1));else unavailable({},'неполная карточка');},function(xhr,status){if(xhr.status!==403&&xhr.status!==429&&attempt<2)setTimeout(function(){details(id,attempt+1);},1200*(attempt+1));else unavailable(xhr,status);},true);
+    }
+    if(data&&data.id&&!ratingOnly){details(data.id,0);return;}
+    var queries=[];
+    if(meta&&meta.id)queries.push({path:'movie?limit=10&externalId.tmdb='+encodeURIComponent(meta.id),id:true});
+    [meta&&meta.title,parsed.query].forEach(function(n){if(n&&!queries.some(function(q){return q.name===n;}))queries.push({path:'movie/search?limit=20&query='+encodeURIComponent(n),name:n});});
+    var pos=0,lastError=null;
+    function next(){
+      if(pos>=queries.length){finish(data||lastError||null);return;}
+      var q=queries[pos++];
+      kpRequest(q.path,function(result){
+        var rows=result&&result.docs||[],names=[parsed.query,meta&&meta.title].filter(Boolean).map(normalizeTitle),year=parsed.year||(meta&&meta.year);
+        var match=rows.filter(function(m){if(meta&&meta.id&&m.externalId&&String(m.externalId.tmdb)===String(meta.id))return true;return !q.id&&(!year||String(m.year)===String(year))&&[m.name,m.alternativeName,m.enName].concat((m.names||[]).map(function(n){return n.name;})).some(function(n){return names.indexOf(normalizeTitle(n||''))!==-1;});})[0];
+        if(!match){next();return;}var v=store(match,false);if(ratingOnly){finish(v);return;}if(match.id)details(match.id,0);else unavailable({},'нет ID');
+      },function(xhr,status){if(xhr.status===403||xhr.status===429)unavailable(xhr,status);else{lastError={lookupError:'ПоискКино: '+(xhr.status?'HTTP '+xhr.status:status)};next();}},!ratingOnly);
     }
     next();
   }
@@ -1831,7 +1828,7 @@
             if (!isCurrent() || !kp) return;
             var rating = validRating(kp.rating && kp.rating.kp);
             if (rating) { card.poster.find('.syno-ds118__rating').remove(); card.poster.append($('<span class="syno-ds118__rating"></span>').text('КП ' + rating.toFixed(1))); }
-          });
+          }, true);
           if (meta && meta.path) {
             var url;
             try { url = Lampa.Api.img(meta.path); } catch (e) {}
