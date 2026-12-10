@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.11';
+  var VERSION = '0.25.12';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -36,6 +36,7 @@
   var KP_RATING_TTL = 24 * 60 * 60 * 1000;
   var mediaInfoApiKey = '';
   var mediaInfoDelay = 2;
+  var DEFAULT_KP_API_KEY = "f031e591-0227-4d3d-9e73-3381bdf31cc5";
   var kpApiKey = '';
 
   function storageGet(key, fallback) {
@@ -92,7 +93,7 @@
       qnapPassword = String(storageGet(PASSWORD_KEY, '') || '');
     }
     mediaInfoApiKey = String(storageGet(MEDIA_INFO_KEY_STORAGE, '') || '');
-    kpApiKey = String(storageGet(KP_API_KEY_STORAGE, '') || '');
+    kpApiKey = String(storageGet(KP_API_KEY_STORAGE, '') || DEFAULT_KP_API_KEY);
     var savedDelay = parseInt(storageGet(MEDIA_INFO_DELAY_KEY, 2), 10);
     mediaInfoDelay = [1, 2, 3, 4, 5, 7, 10].indexOf(savedDelay) >= 0 ? savedDelay : 2;
   }
@@ -1864,8 +1865,8 @@
         factBlockedUntil = 0;
         factBlockedError = '';
       }
-      kpApiKey = key;
-      storageSet(KP_API_KEY_STORAGE, kpApiKey);
+      kpApiKey = key || DEFAULT_KP_API_KEY;
+      storageSet(KP_API_KEY_STORAGE, key);
       showMenu();
     });
   }
