@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.13';
+  var VERSION = '0.25.14';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -476,17 +476,20 @@
     return 'qnap_playback_' + (profile || 0) + '_' + hash;
   }
 
+  var activePlayback = null;
+  function readPlayback(key) {
+    var saved = storageGet(key, null);
+    try { var local = JSON.parse(window.localStorage.getItem(key) || 'null'); if (local && (!saved || local.updated > saved.updated)) saved = local; } catch (e) {}
+    return saved;
+  }
   function rememberPlayback(key, percent, time, duration) {
     time = Number(time);
     duration = Number(duration);
     if (!isFinite(time) || time < 0 || !isFinite(duration) || duration < 0) return;
     if (time > 0 && duration === 0) return;
-    storageSet(key, {
-      time: time,
-      duration: duration,
-      percent: viewedPercent({ percent: percent, time: time, duration: duration }) || 0,
-      updated: Date.now()
-    });
+    var data = { time: time, duration: duration, percent: viewedPercent({ percent: percent, time: time, duration: duration }) || 0, updated: Date.now() };
+    try { window.localStorage.setItem(key, JSON.stringify(data)); } catch (e) {}
+    try { Lampa.Storage.set(key, data, true); } catch (e) {}
   }
 
   function timelineFor(item) {
@@ -498,7 +501,7 @@
         var timeline = Lampa.Timeline.view(hash);
         if (!timeline) return null;
         var key = playbackStorageKey(hash, timeline.profile);
-        var saved = storageGet(key, null);
+        var saved = readPlayback(key);
         if (saved && saved.updated > (Number(timeline.updated) || 0)) {
           timeline.time = saved.time;
           timeline.duration = saved.duration;
@@ -520,6 +523,16 @@
     if (!events || typeof events.follow !== 'function' || window.__qnap_playback_checkpoints) return;
     window.__qnap_playback_checkpoints = true;
 
+    var api = Lampa.Timeline;
+    var originalUpdate = api && api.update;
+    if (typeof originalUpdate === 'function') api.update = function (data) {
+      if (activePlayback && data && String(data.hash) === String(activePlayback.hash)) rememberPlayback(playbackStorageKey(activePlayback.hash, activePlayback.profile), data.percent, data.time, data.duration);
+      return originalUpdate.apply(this, arguments);
+    };
+    if (api && api.listener && typeof api.listener.follow === 'function') api.listener.follow('update', function (event) {
+      var data = event && (event.data || event);
+      if (activePlayback && data && data.road && String(data.hash) === String(activePlayback.hash)) rememberPlayback(playbackStorageKey(activePlayback.hash, activePlayback.profile), data.road.percent, data.road.time, data.road.duration);
+    });
     var timeline = null;
     var timer = null;
     var savedTime = 0;
@@ -550,9 +563,10 @@
 
     events.follow('start', function (event) {
       stop();
-      var item = event && (event.qnapPlayback ? event : event.data);
+      var item = event && (event.data || event);
       if (!item || !item.qnapPlayback || !item.timeline || typeof item.timeline.handler !== 'function') return;
       timeline = item.timeline;
+      activePlayback = timeline;
       savedTime = Number(timeline.time) || 0;
       savedPercent = Number(timeline.percent) || 0;
       timer = setInterval(save, 10000);
@@ -616,6 +630,7 @@
       if (video.timeline && Lampa.Platform && typeof Lampa.Platform.is === 'function' && Lampa.Platform.is('android')) {
         video.playlist = [{ url: video.url, title: video.title, timeline: video.timeline }];
       }
+      activePlayback = video.timeline || null;
       Lampa.Player.play(video);
       if (queue.length) Lampa.Player.playlist(queue);
     });
@@ -921,11 +936,7 @@
   }
 
   function cachedKpRating(meta) {
-    if (!meta) return 0;
-    var cache = storageGet('kp_rating', {});
-    var entry = meta.id && cache[meta.id];
-    if (entry && kpRating(entry.kp)) return kpRating(entry.kp);
-    return kpRating(meta.kp_lookup_rating || meta.kp_rating || meta.kinopoisk_rating);
+    return meta ? kpRating(meta.kp_lookup_rating || meta.kp_rating || meta.kinopoisk_rating) : 0;
   }
 
   function chooseKpFilm(items, meta) {
@@ -942,22 +953,6 @@
     var exact = matches.filter(function (film) { return Number(film.year) === year; });
     if (exact.length === 1) return exact[0];
     return matches.length === 1 ? matches[0] : null;
-  }
-
-  function publicKpRating(id, callback) {
-    var key = 'qnap_public_kp_rating_' + id;
-    var cached = storageGet(key, null);
-    if (cached && cached.until > Date.now()) return callback(cached.rating);
-    try {
-      var net = new Lampa.Reguest();
-      net.timeout(10000);
-      net.native('https://rating.kinopoisk.ru/' + encodeURIComponent(id) + '.xml', function (raw) {
-        var match = String(raw).match(/<kp_rating\b[^>]*>\s*([\d.]+)/i);
-        var rating = match ? kpRating(match[1]) : 0;
-        storageSet(key, { rating: rating, until: Date.now() + (rating ? 7 : 1) * 86400000 });
-        callback(rating);
-      }, function () { callback(0); }, false, { dataType: 'text' });
-    } catch (e) { callback(0); }
   }
 
   function videoTitle(entry) { return entry.name.replace(/\.[^.]+$/, ''); }
@@ -1071,11 +1066,11 @@
       var id = film.kinopoiskId;
       meta.kp_film_id = id;
       savePosterCache();
-      var rating = cachedKpRating(meta);
+      var rating = kpRating(film.ratingKinopoisk) || cachedKpRating(meta);
       if (rating) onFilm(rating);
-      else publicKpRating(id, function (score) {
-        if (isCurrent() && score) onFilm(score);
-      });
+      else kpGet('/' + encodeURIComponent(id), function (details) {
+        if (isCurrent() && details) onFilm(details.ratingKinopoisk);
+      }, isCurrent);
       kpGet('/' + encodeURIComponent(id) + '/facts', function (data, error) {
         if (isCurrent()) onFacts(data && data.items, error);
       }, isCurrent);
@@ -1422,6 +1417,7 @@
               file_total: 1,
               file_name: entry.name,
               file_name_0: entry.name,
+              file_name_1: entry.name,
               v: 1
             }, function (failure, raw) {
               var result;
