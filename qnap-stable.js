@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.15';
+  var VERSION = '0.25.16';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -878,7 +878,6 @@
       poster_path: best.poster_path || '',
       tmdb_rating: Number(best.vote_average) || 0,
       overview: best.overview || '',
-      kp_rating: Number(best.kp_rating || best.kinopoisk_rating) || 0,
       media_type: candidates[0].type,
       savedAt: Date.now()
     };
@@ -954,11 +953,7 @@
   }
 
   function cachedKpRating(meta) {
-    if (!meta) return 0;
-    var shared = storageGet('kp_rating', {});
-    var cached = shared && meta.id && shared[meta.id];
-    return kpRating(meta.kp_lookup_rating) || kpRating(cached && cached.kp) ||
-      kpRating(meta.kp_rating || meta.kinopoisk_rating);
+    return meta ? kpRating(meta.kp_lookup_rating) : 0;
   }
 
   function chooseKpFilm(items, meta) {
@@ -1964,7 +1959,7 @@
             }
           },
           { title: 'Подключение к QNAP', subtitle: savedChoice(CONNECTION_MODE_KEY, CONNECTION_MODES).title, action: 'connection_mode' },
-          { title: 'Ключ API Кинопоиска', subtitle: kpApiKey ? 'Ключ сохранён' : 'Используется кэш rating.js', action: 'kp_api_key' },
+          { title: 'Ключ API Кинопоиска', subtitle: kpApiKey ? 'Ключ сохранён' : 'Ключ не задан', action: 'kp_api_key' },
           { title: 'Задержка MediaInfo', subtitle: mediaInfoDelay + ' сек.', action: 'mediainfo_delay' },
           { title: 'Ключ MediaInfo API', subtitle: mediaInfoApiKey ? 'Ключ сохранён' : 'Не задан', action: 'mediainfo_key' },
           { title: 'Проверить MediaInfo', action: 'mediainfo_test' },
