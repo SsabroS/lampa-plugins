@@ -2114,7 +2114,6 @@
         },
         { title: 'Задержка MediaInfo', subtitle: mediaInfoDelay() + ' сек.', action: editDelay },
         { title: 'Оптимизация', action: showOptimization },
-        { title: 'Сбросить тайм-код фильма', action: function () { openLibrary(true); } },
         { title: 'Адрес Synology', subtitle: origin, action: function () { editAddress(showSettings); } },
         { title: 'Сменить учётную запись', action: function () {
           changeAccount();
