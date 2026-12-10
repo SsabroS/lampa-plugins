@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.6';
+  var VERSION = '0.25.7';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -1753,7 +1753,7 @@
       var main;
       for (var i = 0; i < items.length; i++) {
         var label = items[i].querySelector('.menu__text');
-        if (label && label.textContent.trim() === 'QNAP TS-462') { main = items[i]; break; }
+        if (items[i] !== testMenuItem[0] && label && label.textContent.trim() === 'QNAP TS-462') { main = items[i]; break; }
       }
       if (main) {
         if (main.nextSibling !== testMenuItem[0]) main.parentNode.insertBefore(testMenuItem[0], main.nextSibling);
