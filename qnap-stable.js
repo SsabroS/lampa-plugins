@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.7';
+  var VERSION = '0.25.8';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -496,9 +496,9 @@
       if (!timeline || timeline.waiting_for_user || timeline.stop_recording) return;
       var time = Number(timeline.time);
       var duration = Number(timeline.duration);
-      var percent = Number(timeline.percent);
+      var percent = viewedPercent(timeline);
       if (!isFinite(time) || time <= 0 || !isFinite(duration) || duration <= 0 ||
-          !isFinite(percent) || (time === savedTime && percent === savedPercent)) return;
+          percent === null || (time === savedTime && percent === savedPercent)) return;
       try {
         timeline.handler(percent, time, duration);
       } catch (e) {
@@ -517,7 +517,7 @@
 
     events.follow('start', function (event) {
       stop();
-      var item = event && (event.data || event);
+      var item = event && (event.lanMediaPlayback ? event : event.data);
       if (!item || !item.lanMediaPlayback || !item.timeline || typeof item.timeline.handler !== 'function') return;
       timeline = item.timeline;
       savedTime = Number(timeline.time) || 0;
@@ -889,7 +889,12 @@
   function viewedPercent(timeline) {
     if (!timeline) return null;
     var n = Number(timeline.percent);
-    return isFinite(n) && n > 0 ? Math.min(100, n) : null;
+    if (isFinite(n) && n > 0) return Math.min(100, n);
+    var time = Number(timeline.time);
+    var duration = Number(timeline.duration);
+    return isFinite(time) && isFinite(duration) && time > 0 && duration > 0
+      ? Math.min(100, time / duration * 100)
+      : null;
   }
   function factsDelay() { return 2; }
   var factCache = Object.create(null), factQueue = [], factActive = false, factBlockedUntil = 0;
@@ -1092,8 +1097,8 @@
         else {
           var entry = panelEntry;
           leavePanel();
-          if (index === 3) note('Удаление отключено');
-          else resetTimecode(entry);
+          if (index === 3) confirmDelete(entry);
+          else confirmResetTimecode(entry);
         }
       });
     });
@@ -1106,6 +1111,7 @@
     var infoTimer = null, factsTimer = null;
     var activeProbe;
     var focusedFile;
+    var deletingFile = false;
 
 
     function status(message) {
@@ -1234,8 +1240,77 @@
       }, mediaInfoDelay * 1000);
     }
 
-    function resetTimecode() {
-      note('Сброс тайм-кода отключён, чтобы не затронуть рабочую историю.');
+    function confirmDelete(entry) {
+      if (deletingFile || entry.folder) return;
+      var current = requestId;
+      Lampa.Select.show({
+        title: 'Удалить с QNAP: ' + entry.name + '?',
+        items: [
+          { title: 'Отмена', selected: true },
+          { title: 'Удалить файл', deleteFile: true }
+        ],
+        onBack: function () { Lampa.Controller.toggle('content'); },
+        onSelect: function (choice) {
+          Lampa.Controller.toggle('content');
+          if (!choice.deleteFile || deletingFile || current !== requestId) return;
+          deletingFile = true;
+
+          function finish(message, success) {
+            deletingFile = false;
+            note(message);
+            if (success && current === requestId) load();
+          }
+
+          login(nas, function (error, sid) {
+            if (error) return finish('Не удалось войти на QNAP: ' + error.message);
+            httpGet(nas, '/cgi-bin/filemanager/utilRequest.cgi', {
+              func: 'delete',
+              sid: sid,
+              path: entry.parentPath,
+              file_total: 1,
+              file_name: entry.name
+            }, function (failure, raw) {
+              if (failure) return finish('QNAP не подтвердил удаление. Проверь файл в папке.');
+              var result;
+              try {
+                result = parseJson(raw);
+              } catch (e) {
+                return finish('QNAP не подтвердил удаление. Проверь файл в папке.');
+              }
+              if (result && String(result.status) === '1' && String(result.success) === 'true') {
+                finish('Файл удалён', true);
+              } else {
+                finish('QNAP отклонил удаление файла');
+              }
+            });
+          });
+        }
+      });
+    }
+
+    function confirmResetTimecode(entry) {
+      Lampa.Select.show({
+        title: 'Сбросить тайм-код: ' + entry.name + '?',
+        items: [
+          { title: 'Отмена', selected: true },
+          { title: 'Сбросить тайм-код', reset: true }
+        ],
+        onBack: function () { Lampa.Controller.toggle('content'); },
+        onSelect: function (choice) {
+          if (choice.reset) {
+            var timeline = timelineFor(entry);
+            try {
+              if (!timeline || typeof timeline.handler !== 'function') throw new Error();
+              timeline.handler(0, 0, 0);
+              cancelInfo();
+              note('Тайм-код сброшен');
+            } catch (e) {
+              note('Не удалось сбросить тайм-код');
+            }
+          }
+          Lampa.Controller.toggle('content');
+        }
+      });
     }
 
     function addSelector(item, icon, title, action, entry) {
@@ -1275,7 +1350,7 @@
       fileCards.forEach(function (card) {
         var percent = viewedPercent(timelineFor(card.entry));
         card.fill.css('width', (percent === null ? 0 : Math.max(1, percent)) + '%');
-        card.bar.attr('aria-valuenow', percent === null ? 0 : percent);
+        card.bar.attr('aria-valuenow', percent === null ? 0 : Math.max(1, Math.round(percent)));
       });
     }
 
