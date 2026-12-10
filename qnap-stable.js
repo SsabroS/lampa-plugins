@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.9';
+  var VERSION = '0.25.10';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -471,12 +471,44 @@
       });
   }
 
+  function playbackStorageKey(hash, profile) {
+    return 'qnap_playback_' + (profile || 0) + '_' + hash;
+  }
+
+  function rememberPlayback(key, percent, time, duration) {
+    time = Number(time);
+    duration = Number(duration);
+    if (!isFinite(time) || time < 0 || !isFinite(duration) || duration < 0) return;
+    if (time > 0 && duration === 0) return;
+    storageSet(key, {
+      time: time,
+      duration: duration,
+      percent: viewedPercent({ percent: percent, time: time, duration: duration }) || 0,
+      updated: Date.now()
+    });
+  }
+
   function timelineFor(item) {
     try {
       if (Lampa.Timeline && typeof Lampa.Timeline.view === 'function' &&
           Lampa.Utils && typeof Lampa.Utils.hash === 'function') {
         var stableKey = 'lan-media|' + item.parentPath.replace(/\/$/, '') + '/' + item.name;
-        return Lampa.Timeline.view(Lampa.Utils.hash(stableKey));
+        var hash = Lampa.Utils.hash(stableKey);
+        var timeline = Lampa.Timeline.view(hash);
+        if (!timeline) return null;
+        var key = playbackStorageKey(hash, timeline.profile);
+        var saved = storageGet(key, null);
+        if (saved && saved.updated > (Number(timeline.updated) || 0)) {
+          timeline.time = saved.time;
+          timeline.duration = saved.duration;
+          timeline.percent = saved.percent;
+        }
+        var handler = timeline.handler;
+        timeline.handler = function (percent, time, duration) {
+          rememberPlayback(key, percent, time, duration);
+          if (typeof handler === 'function') handler.call(this, percent, time, duration);
+        };
+        return timeline;
       }
     } catch (e) {}
     return null;
@@ -484,8 +516,8 @@
 
   function installPlaybackCheckpoints() {
     var events = Lampa.Player && Lampa.Player.listener;
-    if (!events || typeof events.follow !== 'function' || window.__lan_media_checkpoints) return;
-    window.__lan_media_checkpoints = true;
+    if (!events || typeof events.follow !== 'function' || window.__qnap_playback_checkpoints) return;
+    window.__qnap_playback_checkpoints = true;
 
     var timeline = null;
     var timer = null;
@@ -517,8 +549,8 @@
 
     events.follow('start', function (event) {
       stop();
-      var item = event && (event.lanMediaPlayback ? event : event.data);
-      if (!item || !item.lanMediaPlayback || !item.timeline || typeof item.timeline.handler !== 'function') return;
+      var item = event && (event.qnapPlayback ? event : event.data);
+      if (!item || !item.qnapPlayback || !item.timeline || typeof item.timeline.handler !== 'function') return;
       timeline = item.timeline;
       savedTime = Number(timeline.time) || 0;
       savedPercent = Number(timeline.percent) || 0;
@@ -536,7 +568,7 @@
     var result = {
       title: item.name.replace(/\.[^.]+$/, ''),
       url: streamUrl(nas, item.parentPath, item.name, sid),
-      lanMediaPlayback: true
+      qnapPlayback: true
     };
     var timeline = timelineFor(item);
     if (timeline) result.timeline = timeline;
@@ -553,6 +585,9 @@
       var queue = (playlist || []).map(function (item) {
         return makePlayerItem(item, sid, nas);
       });
+      if (video.timeline && Lampa.Platform && typeof Lampa.Platform.is === 'function' && Lampa.Platform.is('android')) {
+        video.playlist = [{ url: video.url, title: video.title, timeline: video.timeline }];
+      }
       Lampa.Player.play(video);
       if (queue.length) Lampa.Player.playlist(queue);
     });
@@ -922,8 +957,11 @@
   function kpGet(path, callback) {
     var cached = kpCache()[path];
     if (cached && cached.until > Date.now()) return callback(cached.data);
-    if (!kpApiKey || !Lampa.Reguest) {
-      return callback(cached ? cached.data : null, 'Ключ Кинопоиска не задан или API недоступен.');
+    if (!kpApiKey) {
+      return callback(cached ? cached.data : null, 'В доп. параметрах QNAP укажи ключ kinopoiskapiunofficial.tech.');
+    }
+    if (typeof Lampa.Reguest !== 'function' && typeof $.ajax !== 'function') {
+      return callback(cached ? cached.data : null, 'В этой сборке Lampa нет клиента для запроса фактов.');
     }
     if (factQueue.length >= 30) return callback(cached ? cached.data : null, 'Очередь Кинопоиска занята.');
     factQueue.push({ path: path, callback: callback });
@@ -949,27 +987,35 @@
         next.callback(data || (cached && cached.data) || null, error);
       } finally { setTimeout(kpPump, 0); }
     }
-    try {
-      var network = new Lampa.Reguest();
-      network.timeout(10000);
-      network.silent('https://kinopoiskapiunofficial.tech/api/v2.2/films' + next.path, function (raw) {
-        try {
-          var data = typeof raw === 'string' ? JSON.parse(raw.replace(/^\uFEFF/, '')) : raw;
-          var isList = next.path.charAt(0) === '?' || /\/facts$/.test(next.path);
-          if (!data || (isList ? !Array.isArray(data.items) : !data.kinopoiskId)) {
-            return done(null, 'API Кинопоиска вернул неполные данные.');
-          }
-          done(data);
-        } catch (e) { done(null, 'Ответ Кинопоиска не прочитан.'); }
-      }, function (err, status) {
-        var code = Number(err && err.status || status || err);
-        var message = 'Кинопоиск недоступен' + (code ? ' (HTTP ' + code + ')' : '') + '.';
-        if (code === 403 || code === 429 || code === 402) {
-          factBlockedUntil = Date.now() + 3600000;
-          factBlockedError = message;
+    var url = 'https://kinopoiskapiunofficial.tech/api/v2.2/films' + next.path;
+    var headers = { 'X-API-KEY': kpApiKey };
+    function success(raw) {
+      try {
+        var data = typeof raw === 'string' ? JSON.parse(raw.replace(/^\uFEFF/, '')) : raw;
+        var isList = next.path.charAt(0) === '?' || /\/facts$/.test(next.path);
+        if (!data || (isList ? !Array.isArray(data.items) : !data.kinopoiskId)) {
+          return done(null, 'API Кинопоиска вернул неполные данные.');
         }
-        done(null, message);
-      }, false, { headers: { 'X-API-KEY': kpApiKey } });
+        done(data);
+      } catch (e) { done(null, 'Ответ Кинопоиска не прочитан.'); }
+    }
+    function failure(err, status) {
+      var code = Number(err && err.status || status || err);
+      var message = 'Кинопоиск недоступен' + (code ? ' (HTTP ' + code + ')' : '') + '.';
+      if (code === 403 || code === 429 || code === 402) {
+        factBlockedUntil = Date.now() + 3600000;
+        factBlockedError = message;
+      }
+      done(null, message);
+    }
+    try {
+      if (typeof Lampa.Reguest === 'function') {
+        var network = new Lampa.Reguest();
+        network.timeout(10000);
+        network.silent(url, success, failure, false, { headers: headers });
+      } else {
+        $.ajax({ url: url, headers: headers, timeout: 10000, dataType: 'json' }).done(success).fail(failure);
+      }
     } catch (e) { done(null, 'Запрос Кинопоиска не выполнен.'); }
   }
 
@@ -1321,18 +1367,20 @@
               file_total: 1,
               file_name: entry.name
             }, function (failure, raw) {
-              if (failure) return finish('QNAP не подтвердил удаление. Проверь файл в папке.');
               var result;
-              try {
-                result = parseJson(raw);
-              } catch (e) {
-                return finish('QNAP не подтвердил удаление. Проверь файл в папке.');
-              }
-              if (result && String(result.status) === '1' && String(result.success) === 'true') {
-                finish('Файл удалён', true);
-              } else {
-                finish('QNAP отклонил удаление файла');
-              }
+              try { result = typeof raw === 'string' ? parseJson(raw) : raw; } catch (e) {}
+              var code = result ? String(result.status) : '';
+              if (code === '1' && String(result.success) === 'true') return finish('Файл удалён', true);
+              if (code === '4') return finish('QNAP отказал в удалении: проверь права на файл и папку.');
+              if (code === '17' && sessions[nas.host] && sessions[nas.host].sid === sid) delete sessions[nas.host];
+              listFolder(nas, entry.parentPath, function (listError, entries) {
+                if (!listError && !entries.some(function (file) { return file.name === entry.name; })) {
+                  return finish('Файл больше не отображается в папке QNAP', true);
+                }
+                if (code === '17') return finish('Сеанс QNAP истёк. Повтори удаление.');
+                var detail = /^\d+$/.test(code) ? 'Код QNAP ' + code : (failure ? failure.message : '');
+                finish('QNAP не подтвердил удаление.' + (detail ? ' ' + detail : ''));
+              });
             });
           });
         }
@@ -1773,14 +1821,19 @@
 
   function editKpApiKey(showMenu) {
     Lampa.Input.edit({
-      title: 'Ключ API Кинопоиска',
+      title: 'Ключ kinopoiskapiunofficial.tech',
       value: kpApiKey,
       free: true,
       nosave: true,
       nomic: true,
       password: true
     }, function (value) {
-      kpApiKey = String(value || '').trim();
+      var key = String(value || '').trim();
+      if (key !== kpApiKey) {
+        factBlockedUntil = 0;
+        factBlockedError = '';
+      }
+      kpApiKey = key;
       storageSet(KP_API_KEY_STORAGE, kpApiKey);
       showMenu();
     });
