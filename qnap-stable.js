@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.12';
+  var VERSION = '0.25.13';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -922,30 +922,42 @@
 
   function cachedKpRating(meta) {
     if (!meta) return 0;
-    if (meta.kp_checked_at > Date.now() - KP_RATING_TTL && kpRating(meta.kp_lookup_rating)) {
-      return kpRating(meta.kp_lookup_rating);
-    }
-    // rating.js indexes its shared cache by movie ID.
     var cache = storageGet('kp_rating', {});
     var entry = meta.id && cache[meta.id];
-    if (entry && entry.timestamp > Date.now() - KP_RATING_TTL && kpRating(entry.kp)) {
-      return kpRating(entry.kp);
-    }
-    return kpRating(meta.kp_rating || meta.kinopoisk_rating);
+    if (entry && kpRating(entry.kp)) return kpRating(entry.kp);
+    return kpRating(meta.kp_lookup_rating || meta.kp_rating || meta.kinopoisk_rating);
   }
 
   function chooseKpFilm(items, meta) {
     var year = Number(String(meta.release_date || '').slice(0, 4));
     var type = meta.media_type === 'tv' ? 'TV_SERIES' : 'FILM';
     var titles = [normalizeTitle(meta.title), normalizeTitle(meta.original_title)].filter(Boolean);
-    var matches = items.filter(function (film) {
-      return film && (!film.type || film.type === type || (type === 'TV_SERIES' && film.type === 'MINI_SERIES')) &&
-        (!year || Number(film.year) === year) &&
+    var matches = (items || []).filter(function (film) {
+      return film && film.kinopoiskId && (!film.type || film.type === type || (type === 'TV_SERIES' && film.type === 'MINI_SERIES')) &&
+        (!year || !film.year || Math.abs(Number(film.year) - year) <= 1) &&
         [film.nameRu, film.nameEn, film.nameOriginal].some(function (title) {
           return titles.indexOf(normalizeTitle(title)) !== -1;
         });
     });
-    return matches.length === 1 && matches[0].kinopoiskId ? matches[0] : null;
+    var exact = matches.filter(function (film) { return Number(film.year) === year; });
+    if (exact.length === 1) return exact[0];
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  function publicKpRating(id, callback) {
+    var key = 'qnap_public_kp_rating_' + id;
+    var cached = storageGet(key, null);
+    if (cached && cached.until > Date.now()) return callback(cached.rating);
+    try {
+      var net = new Lampa.Reguest();
+      net.timeout(10000);
+      net.native('https://rating.kinopoisk.ru/' + encodeURIComponent(id) + '.xml', function (raw) {
+        var match = String(raw).match(/<kp_rating\b[^>]*>\s*([\d.]+)/i);
+        var rating = match ? kpRating(match[1]) : 0;
+        storageSet(key, { rating: rating, until: Date.now() + (rating ? 7 : 1) * 86400000 });
+        callback(rating);
+      }, function () { callback(0); }, false, { dataType: 'text' });
+    } catch (e) { callback(0); }
   }
 
   function videoTitle(entry) { return entry.name.replace(/\.[^.]+$/, ''); }
@@ -1052,22 +1064,34 @@
 
   function lookupKP(meta, onFilm, onFacts, isCurrent) {
     if (!meta || !meta.title) return onFacts(null, 'Фильм не найден.');
-    var year = Number(String(meta.release_date || '').slice(0, 4));
-    var params = { keyword: meta.title };
-    if (year) params.yearFrom = params.yearTo = year;
-    kpGet('?' + encodeQuery(params), function (search, error) {
+    var titles = [meta.title, meta.original_title].filter(Boolean);
+    if (titles[0] === titles[1]) titles.pop();
+    function found(film) {
       if (!isCurrent()) return;
-      var film = search && chooseKpFilm(search.items, meta);
-      if (!film) return onFacts(null, error || 'Фильм не найден в Кинопоиске.');
-      var id = '/' + encodeURIComponent(film.kinopoiskId);
-      onFilm(film.ratingKinopoisk);
-      kpGet(id + '/facts', function (data, factsError) {
-        if (isCurrent()) onFacts(data && data.items, factsError);
+      var id = film.kinopoiskId;
+      meta.kp_film_id = id;
+      savePosterCache();
+      var rating = cachedKpRating(meta);
+      if (rating) onFilm(rating);
+      else publicKpRating(id, function (score) {
+        if (isCurrent() && score) onFilm(score);
+      });
+      kpGet('/' + encodeURIComponent(id) + '/facts', function (data, error) {
+        if (isCurrent()) onFacts(data && data.items, error);
       }, isCurrent);
-      if (isCurrent() && (!kpRating(film.ratingKinopoisk) || !meta.overview)) kpGet(id, function (details) {
-        if (isCurrent() && details) onFilm(details.ratingKinopoisk, details.description);
+    }
+    if (meta.kp_film_id) return found({ kinopoiskId: meta.kp_film_id });
+    function search(index) {
+      if (!isCurrent()) return;
+      kpGet('?' + encodeQuery({ keyword: titles[index] }), function (data, error) {
+        if (!isCurrent()) return;
+        var film = data && chooseKpFilm(data.items, meta);
+        if (film) return found(film);
+        if (!error && index + 1 < titles.length) return search(index + 1);
+        onFacts(null, error || 'Фильм не найден в Кинопоиске.');
       }, isCurrent);
-    }, isCurrent);
+    }
+    search(0);
   }
 
   function addStyles() {
@@ -1397,12 +1421,13 @@
               path: entry.parentPath,
               file_total: 1,
               file_name: entry.name,
+              file_name_0: entry.name,
               v: 1
             }, function (failure, raw) {
               var result;
               try { result = typeof raw === 'string' ? parseJson(raw) : raw; } catch (e) {}
               var code = result ? String(result.status) : '';
-              if (code === '1' && String(result.success) === 'true') return finish('Файл удалён', true);
+              // Verify deletion against the directory listing even on a success response.
               if (code === '4') return finish('QNAP отказал в удалении: проверь права на файл и папку.');
               if (code === '17' && sessions[nas.host] && sessions[nas.host].sid === sid) delete sessions[nas.host];
               listFolder(nas, entry.parentPath, function (listError, entries) {
