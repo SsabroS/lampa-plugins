@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.10';
+  var VERSION = '0.25.11';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -575,6 +575,29 @@
     return result;
   }
 
+  var playbackByUrl = Object.create(null);
+
+  function mediaUrlKey(url) {
+    var link = document.createElement('a');
+    link.href = url;
+    return link.href;
+  }
+
+  function recordVideoPosition(event) {
+    var video = event.target;
+    if (!video || video.tagName !== 'VIDEO') return;
+    var url = video.currentSrc || video.src;
+    var playback = url && playbackByUrl[mediaUrlKey(url)];
+    if (!playback || playback.timeline.waiting_for_user || playback.timeline.stop_recording) return;
+    var duration = Number(video.duration);
+    var time = Number(video.currentTime);
+    if (!isFinite(duration) || duration <= 0 || !isFinite(time) || time <= 0) return;
+    if (event.type === 'timeupdate' && Date.now() - playback.savedAt < 5000) return;
+    var percent = Math.min(100, time / duration * 100);
+    playback.timeline.handler(percent, time, duration);
+    playback.savedAt = Date.now();
+  }
+
   function playFile(entry, playlist, nas) {
     login(nas, function (error, sid) {
       if (error) {
@@ -584,6 +607,10 @@
       var video = makePlayerItem(entry, sid, nas);
       var queue = (playlist || []).map(function (item) {
         return makePlayerItem(item, sid, nas);
+      });
+      playbackByUrl = Object.create(null);
+      queue.concat(video).forEach(function (item) {
+        if (item.timeline) playbackByUrl[mediaUrlKey(item.url)] = { timeline: item.timeline, savedAt: 0 };
       });
       if (video.timeline && Lampa.Platform && typeof Lampa.Platform.is === 'function' && Lampa.Platform.is('android')) {
         video.playlist = [{ url: video.url, title: video.title, timeline: video.timeline }];
@@ -1365,7 +1392,8 @@
               sid: sid,
               path: entry.parentPath,
               file_total: 1,
-              file_name: entry.name
+              file_name: entry.name,
+              v: 1
             }, function (failure, raw) {
               var result;
               try { result = typeof raw === 'string' ? parseJson(raw) : raw; } catch (e) {}
@@ -1378,7 +1406,10 @@
                   return finish('Файл больше не отображается в папке QNAP', true);
                 }
                 if (code === '17') return finish('Сеанс QNAP истёк. Повтори удаление.');
-                var detail = /^\d+$/.test(code) ? 'Код QNAP ' + code : (failure ? failure.message : '');
+                var reason = result && (result.error_code || result.errorCode || result.errno || result.message || result.error);
+                // Only expose numeric firmware error values. Messages may include paths or session data.
+                var diagnostic = /^-?\d+$/.test(String(reason)) ? ', ошибка ' + reason : '';
+                var detail = /^\d+$/.test(code) ? 'Код QNAP ' + code + diagnostic : (failure ? failure.message : '');
                 finish('QNAP не подтвердил удаление.' + (detail ? ' ' + detail : ''));
               });
             });
@@ -1956,6 +1987,9 @@
   function init() {
     refreshSavedSettings();
     installPlaybackCheckpoints();
+    ['timeupdate', 'pause', 'ended'].forEach(function (event) {
+      document.addEventListener(event, recordVideoPosition, true);
+    });
     if (Lampa.Storage && Lampa.Storage.listener && typeof Lampa.Storage.listener.follow === 'function' && !window.__qnap_syno_test_storage_listener) {
       Lampa.Storage.listener.follow('change', function (event) {
         if (!event) return;
