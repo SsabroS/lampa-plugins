@@ -961,7 +961,7 @@
   }
   function factsDelay() { return 2; }
   var KP_CACHE_KEY = 'qnap_syno_test_kp_responses';
-  var factCache, factQueue = [], factActive = false, factBlockedUntil = 0, factBlockedError;
+  var factCache, factQueue = [], factActive = false, factBlockedUntil = Number(storageGet('qnap_kp_block_until', 0)) || 0, factBlockedError = 'Кинопоиск: временная пауза после ошибки API.';
 
   function kpCache() {
     if (!factCache) {
@@ -973,7 +973,7 @@
 
   function cacheKpResponse(path, data) {
     var cache = kpCache();
-    cache[path] = { data: data, until: Date.now() + KP_RATING_TTL };
+    cache[path] = { data: data, until: Date.now() + (/\/facts$/.test(path) ? 90 : path.charAt(0) === '?' ? (data.items.length ? 30 : 1) : 7) * 86400000 };
     var size = 0;
     Object.keys(cache).sort(function (a, b) { return cache[b].until - cache[a].until; }).forEach(function (key) {
       size += key.length + JSON.stringify(cache[key]).length;
@@ -982,7 +982,8 @@
     storageSet(KP_CACHE_KEY, cache);
   }
 
-  function kpGet(path, callback) {
+  function kpGet(path, callback, isCurrent) {
+    if (isCurrent && !isCurrent()) return;
     var cached = kpCache()[path];
     if (cached && cached.until > Date.now()) return callback(cached.data);
     if (!kpApiKey) {
@@ -992,13 +993,14 @@
       return callback(cached ? cached.data : null, 'В этой сборке Lampa нет клиента для запроса фактов.');
     }
     if (factQueue.length >= 30) return callback(cached ? cached.data : null, 'Очередь Кинопоиска занята.');
-    factQueue.push({ path: path, callback: callback });
+    factQueue.push({ path: path, callback: callback, isCurrent: isCurrent });
     kpPump();
   }
 
   function kpPump() {
     if (factActive || !factQueue.length) return;
     var next = factQueue.shift(), cached = kpCache()[next.path];
+    if (next.isCurrent && !next.isCurrent()) return kpPump();
     if (cached && cached.until > Date.now()) { next.callback(cached.data); return kpPump(); }
     if (factBlockedUntil > Date.now()) {
       next.callback(cached ? cached.data : null, factBlockedError);
@@ -1030,9 +1032,10 @@
     function failure(err, status) {
       var code = Number(err && err.status || status || err);
       var message = 'Кинопоиск недоступен' + (code ? ' (HTTP ' + code + ')' : '') + '.';
-      if (code === 403 || code === 429 || code === 402) {
-        factBlockedUntil = Date.now() + 3600000;
+      if (code === 401 || code === 403 || code === 429 || code === 402) {
+        factBlockedUntil = Date.now() + (code === 429 || code === 402 ? 6 : 1) * 3600000;
         factBlockedError = message;
+        storageSet('qnap_kp_block_until', factBlockedUntil);
       }
       done(null, message);
     }
@@ -1060,11 +1063,11 @@
       onFilm(film.ratingKinopoisk);
       kpGet(id + '/facts', function (data, factsError) {
         if (isCurrent()) onFacts(data && data.items, factsError);
-      });
-      if (isCurrent()) kpGet(id, function (details) {
+      }, isCurrent);
+      if (isCurrent() && (!kpRating(film.ratingKinopoisk) || !meta.overview)) kpGet(id, function (details) {
         if (isCurrent() && details) onFilm(details.ratingKinopoisk, details.description);
-      });
-    });
+      }, isCurrent);
+    }, isCurrent);
   }
 
   function addStyles() {
@@ -1864,6 +1867,7 @@
       if (key !== kpApiKey) {
         factBlockedUntil = 0;
         factBlockedError = '';
+        storageSet('qnap_kp_block_until', 0);
       }
       kpApiKey = key || DEFAULT_KP_API_KEY;
       storageSet(KP_API_KEY_STORAGE, key);
