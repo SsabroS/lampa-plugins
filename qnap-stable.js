@@ -487,7 +487,7 @@
     time = Number(time);
     duration = Number(duration);
     if (!isFinite(time) || time < 0 || !isFinite(duration) || duration < 0) return;
-    if (time > 0 && duration === 0) return;
+    if (duration <= 0 || time <= 0) return;
     var data = { time: time, duration: duration, percent: viewedPercent({ percent: percent, time: time, duration: duration }) || 0, updated: Date.now() };
     try { window.localStorage.setItem(key, JSON.stringify(data)); } catch (e) {}
     try { Lampa.Storage.set(key, data, true); } catch (e) {}
@@ -508,11 +508,7 @@
           timeline.duration = saved.duration;
           timeline.percent = saved.percent;
         }
-        var handler = timeline.handler;
-        timeline.handler = function (percent, time, duration) {
-          rememberPlayback(key, percent, time, duration);
-          if (typeof handler === 'function') handler.call(this, percent, time, duration);
-        };
+        
         return timeline;
       }
     } catch (e) {}
@@ -595,7 +591,18 @@
       qnapPlayback: true
     };
     var timeline = timelineFor(item);
-    if (timeline) result.timeline = timeline;
+    if (timeline) {
+      var handler = timeline.handler;
+      var key = playbackStorageKey(timeline.hash || Lampa.Utils.hash('lan-media|' + item.parentPath.replace(/\/$/, '') + '/' + item.name), timeline.profile);
+      if (!timeline.qnapCheckpointWrapped) {
+        timeline.handler = function (percent, time, duration) {
+          rememberPlayback(key, percent, time, duration);
+          if (typeof handler === 'function') handler.call(this, percent, time, duration);
+        };
+        timeline.qnapCheckpointWrapped = true;
+      }
+      result.timeline = timeline;
+    }
     return result;
   }
 
@@ -957,9 +964,9 @@
   }
 
   function chooseKpFilm(items, meta) {
-    var year = Number(String(meta.release_date || '').slice(0, 4));
+    var year = Number(String(meta.release_date || meta.year || '').slice(0, 4));
     var type = meta.media_type === 'tv' ? 'TV_SERIES' : 'FILM';
-    var titles = [normalizeTitle(meta.title), normalizeTitle(meta.original_title)].filter(Boolean);
+    var titles = [normalizeTitle(meta.title), normalizeTitle(meta.original_title), normalizeTitle(meta.qnapParsedTitle)].filter(Boolean);
     var matches = (items || []).filter(function (film) {
       return film && film.kinopoiskId && (!film.type || film.type === type || (type === 'TV_SERIES' && film.type === 'MINI_SERIES')) &&
         (!year || !film.year || Math.abs(Number(film.year) - year) <= 1) &&
@@ -984,7 +991,7 @@
       : null;
   }
   function factsDelay() { return 2; }
-  var KP_CACHE_KEY = 'qnap_syno_test_kp_responses';
+  var KP_CACHE_KEY = 'qnap_kp_responses_v2';
   var factCache, factQueue = [], factActive = false, factBlockedUntil = Number(storageGet('qnap_kp_block_until', 0)) || 0, factBlockedError = 'Кинопоиск: временная пауза после ошибки API.';
 
   function kpCache() {
@@ -997,7 +1004,7 @@
 
   function cacheKpResponse(path, data) {
     var cache = kpCache();
-    cache[path] = { data: data, until: Date.now() + (/\/facts$/.test(path) ? 90 : path.charAt(0) === '?' ? (data.items.length ? 30 : 1) : 7) * 86400000 };
+    cache[path] = { data: data, until: Date.now() + (/\/facts$/.test(path) ? (data.items.length ? 90 : 0.01) : path.charAt(0) === '?' ? (data.items.length ? 30 : 1) : 7) * 86400000 };
     var size = 0;
     Object.keys(cache).sort(function (a, b) { return cache[b].until - cache[a].until; }).forEach(function (key) {
       size += key.length + JSON.stringify(cache[key]).length;
@@ -1083,12 +1090,12 @@
 
   function lookupKP(meta, onFilm, onFacts, isCurrent) {
     if (!meta || !meta.title) return onFacts(null, 'Фильм не найден.');
-    var titles = [meta.title, meta.original_title].filter(Boolean);
-    if (titles[0] === titles[1]) titles.pop();
+    var titles = [meta.title, meta.original_title, meta.qnapParsedTitle].filter(function (title, i, all) { return title && all.indexOf(title) === i; });
     function found(film) {
       if (!isCurrent()) return;
       var id = film.kinopoiskId || film.filmId;
       meta.kp_film_id = id;
+      meta.qnapKpMatchV2 = true;
       savePosterCache();
       var rating = kpRating(film.ratingKinopoisk || film.rating) || cachedKpRating(meta);
       if (rating) onFilm(rating);
@@ -1099,7 +1106,7 @@
         if (isCurrent()) onFacts(data && data.items, error);
       }, isCurrent);
     }
-    if (meta.kp_film_id) return found({ kinopoiskId: meta.kp_film_id });
+    if (meta.kp_film_id && meta.qnapKpMatchV2) return found({ kinopoiskId: meta.kp_film_id });
     function search(index) {
       if (!isCurrent()) return;
       kpGet('?' + encodeQuery({ keyword: titles[index] }), function (data, error) {
@@ -1341,6 +1348,7 @@
           if (!isCurrent()) return;
           var parsed = cleanMediaName(entry.name, entry.parentPath);
           var queryMeta = meta || { title: parsed.query, release_date: parsed.year, media_type: parsed.type };
+          queryMeta.qnapParsedTitle = parsed.query;
           lookupKP(queryMeta, function (score, overview) {
             var card = fileCards.filter(function (candidate) { return candidate.entry === entry; })[0];
             var rating = kpRating(score);
@@ -1424,7 +1432,7 @@
     }
 
     function confirmDelete(entry) {
-      if (deletingFile || entry.folder) return;
+      if (deletingFile || entry.folder || !VIDEO_EXT.test(entry.name) || /[\\/]/.test(entry.name) || !entry.parentPath) return;
       var current = requestId;
       Lampa.Select.show({
         title: 'Удалить с QNAP: ' + entry.name + '?',
@@ -1446,6 +1454,8 @@
 
           login(nas, function (error, sid) {
             if (error) return finish('Не удалось войти на QNAP: ' + error.message);
+            listFolder(nas, entry.parentPath, function (checkError, entries) {
+            if (checkError || current !== requestId || !entries.some(function (file) { return !file.dir && file.name === entry.name && (!entry.size || Number(file.size) === Number(entry.size)); })) return finish('Файл изменился или недоступен. Обнови папку.');
             httpGet(nas, '/cgi-bin/filemanager/utilRequest.cgi', {
               func: 'delete',
               sid: sid,
@@ -1465,7 +1475,11 @@
                   return finish('Файл больше не отображается в папке QNAP', true);
                 }
                 if (code === '17') return finish('Сеанс QNAP истёк. Повтори удаление.');
-                if (code === '1' && attempt < 2) return setTimeout(function () { verify(attempt + 1); }, 1000);
+                if (code === '1' && attempt < 15) return setTimeout(function () {
+                  if (result && /^\d+$/.test(String(result.pid || ''))) {
+                    httpGet(nas, '/cgi-bin/filemanager/utilRequest.cgi', {func:'get_delete_status',sid:sid,pid:result.pid}, function () { verify(attempt + 1); });
+                  } else verify(attempt + 1);
+                }, 1000);
                 var reason = result && (result.error_code || result.errorCode || result.errno || result.message || result.error);
                 // Only expose numeric firmware error values. Messages may include paths or session data.
                 var diagnostic = /^-?\d+$/.test(String(reason)) ? ', ошибка ' + reason : '';
@@ -1473,6 +1487,7 @@
                 finish('Файл остался в папке или список недоступен.' + (detail ? ' ' + detail : ''));
               }); }
               verify(0);
+            });
             });
           });
         }
@@ -1493,6 +1508,12 @@
             try {
               if (!timeline || typeof timeline.handler !== 'function') throw new Error();
               timeline.handler(0, 0, 0);
+              var key = playbackStorageKey(timeline.hash || Lampa.Utils.hash('lan-media|' + entry.parentPath.replace(/\/$/, '') + '/' + entry.name), timeline.profile);
+              var reset = {time:0,duration:0,percent:0,updated:Date.now()};
+              try { window.localStorage.setItem(key, JSON.stringify(reset)); } catch (e) {}
+              try { Lampa.Storage.set(key, reset, true); } catch (e) {}
+              timeline.time = timeline.duration = timeline.percent = 0;
+              updatePlayback();
               cancelInfo();
               note('Тайм-код сброшен');
             } catch (e) {
