@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.14';
+  var VERSION = '0.25.15';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -228,6 +228,7 @@
   }
 
   function login(nas, callback) {
+    if (!nas || !nas.host) return callback(new Error('Адрес QNAP не выбран. Открой QNAP заново из меню.'));
     var cached = sessions[nas.host];
     // Обновляем SID заранее, чтобы сессия QNAP не протухала во время работы Lampa.
     if (cached && Date.now() - cached.createdAt < 4 * 60 * 60 * 1000) {
@@ -502,7 +503,7 @@
         if (!timeline) return null;
         var key = playbackStorageKey(hash, timeline.profile);
         var saved = readPlayback(key);
-        if (saved && saved.updated > (Number(timeline.updated) || 0)) {
+        if (saved && (saved.updated > (Number(timeline.updated) || 0) || (!timeline.time && !timeline.percent))) {
           timeline.time = saved.time;
           timeline.duration = saved.duration;
           timeline.percent = saved.percent;
@@ -561,9 +562,17 @@
       timeline = null;
     }
 
+    var videoEvents = Lampa.PlayerVideo && Lampa.PlayerVideo.listener;
+    if (videoEvents && typeof videoEvents.follow === 'function') {
+      videoEvents.follow('timeupdate', function (event) {
+        var data = event && (event.data || event);
+        if (timeline && data) recordTimelinePosition(timeline, data.current, data.duration);
+      });
+    }
+
     events.follow('start', function (event) {
       stop();
-      var item = event && (event.data || event);
+      var item = event && (event.qnapPlayback ? event : event.data);
       if (!item || !item.qnapPlayback || !item.timeline || typeof item.timeline.handler !== 'function') return;
       timeline = item.timeline;
       activePlayback = timeline;
@@ -598,19 +607,28 @@
     return link.href;
   }
 
+  function recordTimelinePosition(timeline, time, duration, force) {
+    time = Number(time);
+    duration = Number(duration);
+    if (timeline.waiting_for_user || timeline.stop_recording || !isFinite(time) || time <= 0 ||
+        !isFinite(duration) || duration <= 0) return;
+    var now = Date.now();
+    timeline.time = time;
+    timeline.duration = duration;
+    timeline.percent = Math.min(100, time / duration * 100);
+    if (!force && now - (timeline.qnapSavedAt || 0) < 5000) return;
+    try {
+      timeline.handler(timeline.percent, time, duration);
+      timeline.qnapSavedAt = now;
+    } catch (e) {}
+  }
+
   function recordVideoPosition(event) {
     var video = event.target;
     if (!video || video.tagName !== 'VIDEO') return;
     var url = video.currentSrc || video.src;
     var playback = url && playbackByUrl[mediaUrlKey(url)];
-    if (!playback || playback.timeline.waiting_for_user || playback.timeline.stop_recording) return;
-    var duration = Number(video.duration);
-    var time = Number(video.currentTime);
-    if (!isFinite(duration) || duration <= 0 || !isFinite(time) || time <= 0) return;
-    if (event.type === 'timeupdate' && Date.now() - playback.savedAt < 5000) return;
-    var percent = Math.min(100, time / duration * 100);
-    playback.timeline.handler(percent, time, duration);
-    playback.savedAt = Date.now();
+    if (playback) recordTimelinePosition(playback.timeline, video.currentTime, video.duration, event.type !== 'timeupdate');
   }
 
   function playFile(entry, playlist, nas) {
@@ -625,7 +643,7 @@
       });
       playbackByUrl = Object.create(null);
       queue.concat(video).forEach(function (item) {
-        if (item.timeline) playbackByUrl[mediaUrlKey(item.url)] = { timeline: item.timeline, savedAt: 0 };
+        if (item.timeline) playbackByUrl[mediaUrlKey(item.url)] = { timeline: item.timeline };
       });
       if (video.timeline && Lampa.Platform && typeof Lampa.Platform.is === 'function' && Lampa.Platform.is('android')) {
         video.playlist = [{ url: video.url, title: video.title, timeline: video.timeline }];
@@ -936,7 +954,11 @@
   }
 
   function cachedKpRating(meta) {
-    return meta ? kpRating(meta.kp_lookup_rating || meta.kp_rating || meta.kinopoisk_rating) : 0;
+    if (!meta) return 0;
+    var shared = storageGet('kp_rating', {});
+    var cached = shared && meta.id && shared[meta.id];
+    return kpRating(meta.kp_lookup_rating) || kpRating(cached && cached.kp) ||
+      kpRating(meta.kp_rating || meta.kinopoisk_rating);
   }
 
   function chooseKpFilm(items, meta) {
@@ -1024,12 +1046,19 @@
         next.callback(data || (cached && cached.data) || null, error);
       } finally { setTimeout(kpPump, 0); }
     }
-    var url = 'https://kinopoiskapiunofficial.tech/api/v2.2/films' + next.path;
+    var apiVersion = next.path.indexOf('/search-by-keyword?') === 0 ? 'v2.1' : 'v2.2';
+    var url = 'https://kinopoiskapiunofficial.tech/api/' + apiVersion + '/films' + next.path;
     var headers = { 'X-API-KEY': kpApiKey };
     function success(raw) {
       try {
         var data = typeof raw === 'string' ? JSON.parse(raw.replace(/^\uFEFF/, '')) : raw;
-        var isList = next.path.charAt(0) === '?' || /\/facts$/.test(next.path);
+        var legacySearch = next.path.indexOf('/search-by-keyword?') === 0;
+        if (legacySearch && Array.isArray(data && data.films)) {
+          data = { items: data.films.map(function (film) {
+            return Object.assign({}, film, { kinopoiskId: film.filmId });
+          }) };
+        }
+        var isList = legacySearch || next.path.charAt(0) === '?' || /\/facts$/.test(next.path);
         if (!data || (isList ? !Array.isArray(data.items) : !data.kinopoiskId)) {
           return done(null, 'API Кинопоиска вернул неполные данные.');
         }
@@ -1063,10 +1092,10 @@
     if (titles[0] === titles[1]) titles.pop();
     function found(film) {
       if (!isCurrent()) return;
-      var id = film.kinopoiskId;
+      var id = film.kinopoiskId || film.filmId;
       meta.kp_film_id = id;
       savePosterCache();
-      var rating = kpRating(film.ratingKinopoisk) || cachedKpRating(meta);
+      var rating = kpRating(film.ratingKinopoisk || film.rating) || cachedKpRating(meta);
       if (rating) onFilm(rating);
       else kpGet('/' + encodeURIComponent(id), function (details) {
         if (isCurrent() && details) onFilm(details.ratingKinopoisk);
@@ -1083,7 +1112,13 @@
         var film = data && chooseKpFilm(data.items, meta);
         if (film) return found(film);
         if (!error && index + 1 < titles.length) return search(index + 1);
-        onFacts(null, error || 'Фильм не найден в Кинопоиске.');
+        if (error) return onFacts(null, error);
+        kpGet('/search-by-keyword?' + encodeQuery({ keyword: titles[0] }), function (fallback, failure) {
+          if (!isCurrent()) return;
+          var match = fallback && chooseKpFilm(fallback.items, meta);
+          if (match) return found(match);
+          onFacts(null, failure || 'Фильм не найден в Кинопоиске.');
+        }, isCurrent);
       }, isCurrent);
     }
     search(0);
@@ -1177,7 +1212,11 @@
   }
 
   function LanMediaBrowser(params) {
-    var nas = params.nas;
+    params = params || {};
+    var mode = savedChoice(CONNECTION_MODE_KEY, CONNECTION_MODES).value;
+    var nas = params.nas && params.nas.host ? params.nas : NAS.routes.filter(function (route) {
+      return route.mode === (params.qnapRoute || (mode === 'auto' ? storageGet('qnap_last_route', 'lan') : mode));
+    })[0] || NAS.routes[0];
     var drives = [], playlist = [];
     var renderedDurations = Object.create(null);
     var owner = this;
@@ -1238,7 +1277,7 @@
       });
     });
     var scroll = new Lampa.Scroll({ mask: true, over: true, nopadding: true });
-    var stack = [{ title: params.folderTitle, path: params.path }];
+    var stack = [{ title: params.folderTitle || 'Public', path: typeof params.path === 'string' && /^\/Public(?:\/|$)/.test(params.path) ? params.path : SHARE_PATH }];
     var requestId = 0;
     var started = false;
     var last = false;
@@ -1305,12 +1344,14 @@
         function isCurrent() { return current === requestId && focusedFile === entry; }
         factsTimer = setTimeout(function () {
           if (!isCurrent()) return;
-          lookupKP(meta, function (score, overview) {
+          var parsed = cleanMediaName(entry.name, entry.parentPath);
+          var queryMeta = meta || { title: parsed.query, release_date: parsed.year, media_type: parsed.type };
+          lookupKP(queryMeta, function (score, overview) {
             var card = fileCards.filter(function (candidate) { return candidate.entry === entry; })[0];
             var rating = kpRating(score);
             if (rating) {
-              meta.kp_lookup_rating = rating;
-              meta.kp_checked_at = Date.now();
+              queryMeta.kp_lookup_rating = rating;
+              queryMeta.kp_checked_at = Date.now();
               savePosterCache();
               if (card) showRating(card, rating, 'КП');
             }
@@ -1416,8 +1457,6 @@
               path: entry.parentPath,
               file_total: 1,
               file_name: entry.name,
-              file_name_0: entry.name,
-              file_name_1: entry.name,
               v: 1
             }, function (failure, raw) {
               var result;
@@ -1426,17 +1465,19 @@
               // Verify deletion against the directory listing even on a success response.
               if (code === '4') return finish('QNAP отказал в удалении: проверь права на файл и папку.');
               if (code === '17' && sessions[nas.host] && sessions[nas.host].sid === sid) delete sessions[nas.host];
-              listFolder(nas, entry.parentPath, function (listError, entries) {
+              function verify(attempt) { listFolder(nas, entry.parentPath, function (listError, entries) {
                 if (!listError && !entries.some(function (file) { return file.name === entry.name; })) {
                   return finish('Файл больше не отображается в папке QNAP', true);
                 }
                 if (code === '17') return finish('Сеанс QNAP истёк. Повтори удаление.');
+                if (code === '1' && attempt < 2) return setTimeout(function () { verify(attempt + 1); }, 1000);
                 var reason = result && (result.error_code || result.errorCode || result.errno || result.message || result.error);
                 // Only expose numeric firmware error values. Messages may include paths or session data.
                 var diagnostic = /^-?\d+$/.test(String(reason)) ? ', ошибка ' + reason : '';
                 var detail = /^\d+$/.test(code) ? 'Код QNAP ' + code + diagnostic : (failure ? failure.message : '');
-                finish('QNAP не подтвердил удаление.' + (detail ? ' ' + detail : ''));
-              });
+                finish('Файл остался в папке или список недоступен.' + (detail ? ' ' + detail : ''));
+              }); }
+              verify(0);
             });
           });
         }
@@ -1730,6 +1771,7 @@
       title: 'QNAP TS-462',
       component: 'qnap_syno_test_browser',
       nas: nas,
+      qnapRoute: nas.mode,
       path: path,
       folderTitle: title
     });
@@ -1754,6 +1796,7 @@
       var target = {
         title: nas.title || 'QNAP TS-462',
         host: route.host,
+        mode: route.mode,
         routeLabel: route.label || route.host
       };
 
@@ -1781,6 +1824,7 @@
           return;
         }
 
+        storageSet('qnap_last_route', route.mode);
         showFolder(target, SHARE_PATH, 'Public');
       });
     }
