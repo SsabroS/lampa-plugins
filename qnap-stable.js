@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.16';
+  var VERSION = '0.25.17';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -956,7 +956,7 @@
 
   function kpRating(value) {
     var rating = Number(value);
-    return rating > 0 && rating <= 10 ? rating : 0;
+    return isFinite(rating) && rating > 0 && rating <= 10 ? rating : 0;
   }
 
   function cachedKpRating(meta) {
@@ -992,6 +992,43 @@
   }
   function factsDelay() { return 2; }
   var KP_CACHE_KEY = 'qnap_kp_responses_v2';
+  var KP_MOVIE_CACHE_KEY = 'qnap_kp_movie_cache_v1';
+  var kpMovieCache = null;
+  var kpRatingPending = Object.create(null);
+  function kpMovieDisk() {
+    if (!kpMovieCache) {
+      var saved = storageGet(KP_MOVIE_CACHE_KEY, {});
+      kpMovieCache = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+    }
+    return kpMovieCache;
+  }
+  function kpMovieKey(meta) {
+    return [meta && meta.media_type || 'movie', normalizeTitle(meta && (meta.qnapParsedTitle || meta.title)), String(meta && (meta.release_date || meta.year) || '').slice(0, 4)].join('|');
+  }
+  function saveKpMovie(key, data) {
+    var disk = kpMovieDisk(), current = disk[key] && disk[key].data || {};
+    var merged = {id:data.id || current.id, rating:kpRating(data.rating) || current.rating || 0};
+    if (Array.isArray(data.facts) && data.facts.length) merged.facts = data.facts;
+    else if (Array.isArray(current.facts) && current.facts.length) merged.facts = current.facts;
+    disk[key] = {data:merged, updated:Date.now()};
+    var keys=Object.keys(disk);
+    if(keys.length>250){keys.sort(function(a,b){return disk[b].updated-disk[a].updated;});keys.slice(250).forEach(function(k){delete disk[k];});}
+    storageSet(KP_MOVIE_CACHE_KEY,disk);
+    return merged;
+  }
+  function cachedKpMovie(meta){return kpMovieDisk()[kpMovieKey(meta)] || null;}
+  function primeKpRating(meta, callback){
+    if (!meta || !meta.title) return;
+    var key=kpMovieKey(meta), saved=cachedKpMovie(meta);
+    if(saved && saved.data && saved.data.rating) callback(saved.data.rating);
+    if(saved && Date.now()-saved.updated<7*86400000 && saved.data && saved.data.rating) return;
+    if(kpRatingPending[key]){kpRatingPending[key].push(callback);return;}
+    kpRatingPending[key]=[callback];
+    lookupKP(meta,function(score){
+      var calls=kpRatingPending[key]||[];
+      if(score){saveKpMovie(key,{rating:score});calls.forEach(function(fn){fn(score);});}
+    },function(){delete kpRatingPending[key];},function(){return true;},true);
+  }
   var factCache, factQueue = [], factActive = false, factBlockedUntil = Number(storageGet('qnap_kp_block_until', 0)) || 0, factBlockedError = 'Кинопоиск: временная пауза после ошибки API.';
 
   function kpCache() {
@@ -1004,7 +1041,9 @@
 
   function cacheKpResponse(path, data) {
     var cache = kpCache();
-    cache[path] = { data: data, until: Date.now() + (/\/facts$/.test(path) ? (data.items.length ? 90 : 0.01) : path.charAt(0) === '?' ? (data.items.length ? 30 : 1) : 7) * 86400000 };
+    var isFacts = /\/facts$/.test(path), isSearch = path.charAt(0) === '?' || path.indexOf('/search-by-keyword?') === 0;
+    var days = isFacts ? (data.items.length ? 90 : 0.01) : isSearch ? (data.items.length ? 30 : 1) : 30;
+    cache[path] = { data: data, until: Date.now() + days * 86400000 };
     var size = 0;
     Object.keys(cache).sort(function (a, b) { return cache[b].until - cache[a].until; }).forEach(function (key) {
       size += key.length + JSON.stringify(cache[key]).length;
@@ -1044,7 +1083,7 @@
       finished = true;
       factActive = false;
       try {
-        if (data) cacheKpResponse(next.path, data);
+        if (data && !(Array.isArray(data.items) && !data.items.length && /\/facts$/.test(next.path))) cacheKpResponse(next.path, data);
         next.callback(data || (cached && cached.data) || null, error);
       } finally { setTimeout(kpPump, 0); }
     }
@@ -1088,27 +1127,48 @@
     } catch (e) { done(null, 'Запрос Кинопоиска не выполнен.'); }
   }
 
-  function lookupKP(meta, onFilm, onFacts, isCurrent) {
+  function lookupKP(meta, onFilm, onFacts, isCurrent, ratingOnly) {
     if (!meta || !meta.title) return onFacts(null, 'Фильм не найден.');
+    isCurrent = typeof isCurrent === 'function' ? isCurrent : function(){return true;};
+    var movieKey=kpMovieKey(meta), disk=cachedKpMovie(meta);
+    if(disk && disk.data && disk.data.rating) onFilm(disk.data.rating);
+    if(!ratingOnly && disk && disk.data && Array.isArray(disk.data.facts) && disk.data.facts.length && Date.now()-disk.updated<90*86400000){onFacts(disk.data.facts);return;}
+    if(ratingOnly && disk && disk.data && disk.data.rating && Date.now()-disk.updated<7*86400000) {onFacts(null);return;}
     var titles = [meta.title, meta.original_title, meta.qnapParsedTitle].filter(function (title, i, all) { return title && all.indexOf(title) === i; });
     function found(film) {
       if (!isCurrent()) return;
       var id = film.kinopoiskId || film.filmId;
       meta.kp_film_id = id;
+      saveKpMovie(movieKey,{id:id,rating:kpRating(film.ratingKinopoisk || film.rating)});
       meta.qnapKpMatchV2 = true;
       savePosterCache();
       var rating = kpRating(film.ratingKinopoisk || film.rating) || cachedKpRating(meta);
-      if (rating) onFilm(rating);
-      else kpGet('/' + encodeURIComponent(id), function (details) {
-        if (isCurrent() && details) onFilm(details.ratingKinopoisk);
+      function deliverRating(score){
+        score=kpRating(score);
+        if(score && isCurrent()){saveKpMovie(movieKey,{id:id,rating:score});onFilm(score);}
+      }
+      if (rating) deliverRating(rating);
+      if (!rating || !ratingOnly) kpGet('/' + encodeURIComponent(id), function (details) {
+        if (isCurrent() && details) deliverRating(details.ratingKinopoisk);
       }, isCurrent);
-      kpGet('/' + encodeURIComponent(id) + '/facts', function (data, error) {
-        if (isCurrent()) onFacts(data && data.items, error);
-      }, isCurrent);
+      if(ratingOnly){onFacts(null);return;}
+      function loadFacts(attempt){
+        kpGet('/' + encodeURIComponent(id) + '/facts', function (data,error) {
+          if(!isCurrent())return;
+          var facts=data && data.items;
+          if(Array.isArray(facts) && facts.length){saveKpMovie(movieKey,{id:id,facts:facts});onFacts(facts);return;}
+          if(!error && attempt<2)return setTimeout(function(){loadFacts(attempt+1);},1200*(attempt+1));
+          var old=cachedKpMovie(meta),previous=old&&old.data&&old.data.facts;
+          onFacts(previous&&previous.length?previous:null,error||'Не удалось получить факты: пустой ответ API.');
+        },isCurrent);
+      }
+      loadFacts(0);
     }
     if (meta.kp_film_id && meta.qnapKpMatchV2) return found({ kinopoiskId: meta.kp_film_id });
+    if (disk && disk.data && disk.data.id) return found({kinopoiskId:disk.data.id,ratingKinopoisk:disk.data.rating});
     function search(index) {
       if (!isCurrent()) return;
+      if(index>=titles.length)return onFacts(null,'Фильм не найден в Кинопоиске.');
       kpGet('?' + encodeQuery({ keyword: titles[index] }), function (data, error) {
         if (!isCurrent()) return;
         var film = data && chooseKpFilm(data.items, meta);
@@ -1585,6 +1645,11 @@
           var rating = cachedKpRating(meta);
           var tmdb = meta && kpRating(meta.tmdb_rating);
           showRating(card, rating || tmdb, rating ? 'КП' : 'TMDB');
+          if (meta && meta.title) {
+            var parsed=cleanMediaName(card.entry.name,card.entry.parentPath);
+            meta.qnapParsedTitle=parsed.query;
+            primeKpRating(meta,function(score){if(isCurrent())showRating(card,kpRating(score),'КП');});
+          }
           if (meta && meta.poster_path) {
             var url;
             try { url = posterUrl(meta); } catch (e) {}
