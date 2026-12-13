@@ -300,6 +300,7 @@
           seen[row.path] = true;
           added++;
           if (!isVideoPath(row.path) || row.path === path) return;
+          if (row.isdir === true && row.name.toLowerCase() === '@eadir') return;
           if (row.isdir === true || VIDEO.test(row.name)) {
             var additional = row.additional || {};
             entries.push({
