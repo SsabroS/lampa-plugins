@@ -1028,13 +1028,13 @@
   function primeKpRating(meta, callback){
     if (!meta || !meta.title) return;
     var key=kpMovieKey(meta), saved=cachedKpMovie(meta);
-    if(saved && saved.data && saved.data.rating) callback(saved.data.rating);
-    if(saved && Date.now()-saved.updated<7*86400000 && saved.data && saved.data.rating) return;
+    if(kpSource()==='unofficial' && saved && saved.data && saved.data.rating) callback(saved.data.rating);
+    if(kpSource()==='unofficial' && saved && Date.now()-saved.updated<7*86400000 && saved.data && saved.data.rating) return;
     if(kpRatingPending[key]){kpRatingPending[key].push(callback);return;}
     kpRatingPending[key]=[callback];
     lookupBoth(meta,function(score){
       var calls=kpRatingPending[key]||[];
-      if(score){saveKpMovie(key,{rating:score});calls.forEach(function(fn){fn(score);});}
+      if(score){calls.forEach(function(fn){fn(score);});}
     },function(){delete kpRatingPending[key];},function(){return true;},true);
   }
   var factCache, factQueue = [], factActive = false, factBlockedUntil = Number(storageGet('qnap_kp_block_until', 0)) || 0, factBlockedError = 'Кинопоиск: временная пауза после ошибки API.';
@@ -1755,7 +1755,7 @@
         findPoster(card.entry, function (meta) {
           active--;
           if (!isCurrent()) return;
-          var rating = cachedKpRating(meta);
+          var rating = kpSource()==='unofficial' ? cachedKpRating(meta) : 0;
           var tmdb = meta && kpRating(meta.tmdb_rating);
           showRating(card, rating || tmdb, rating ? 'КП' : 'TMDB');
           if (meta && meta.title) {
