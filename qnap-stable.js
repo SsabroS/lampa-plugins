@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.23';
+  var VERSION = '0.25.24';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -350,6 +350,7 @@
           seenNames[name] = true;
           newNames++;
           var isDir = Number(row.isfolder) === 1 || row.isdir === true;
+          if (isDir && name.toLowerCase() === '@eadir') return;
           if (isDir || VIDEO_EXT.test(name)) {
             entries.push({ name: name, dir: isDir, path: pathPrefix + name, size: Number(row.filesize) || 0 });
           }
