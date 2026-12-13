@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.19';
+  var VERSION = '0.25.20';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -1438,9 +1438,9 @@
             }
           }, function (result, error) {
             if (!result) { trivia.text(error || 'Не удалось загрузить факты.'); return; }
-            var items = result.filter(function (fact) { return fact && fact.value && (!fact.type || String(fact.type).toUpperCase() === 'FACT' || String(fact.type).toUpperCase() === 'FACTS'); });
+            var items = result.map(function(fact) { if (!fact) return null; var value = typeof fact === 'string' ? fact : (fact.text || fact.value || fact.fact || fact.description); if (typeof value !== 'string' || !value.trim()) return null; return {value:value,type:fact.type,spoiler:fact.spoiler === true}; }).filter(function (fact) { return fact && (!fact.type || String(fact.type).toUpperCase() === 'FACT' || String(fact.type).toUpperCase() === 'FACTS'); });
             trivia.empty();
-            if (!items.length) trivia.text(error || ('API: записей '+result.length+', фактов 0. Типы: '+result.map(function(f){return f && f.type || 'без типа';}).filter(function(t,i,a){return a.indexOf(t)===i;}).join(', ')));
+            if (!items.length) trivia.text(error || ('API: записей '+result.length+', фактов 0. Типы: '+result.map(function(f){return f && typeof f === 'object' ? Object.keys(f).join('/') : typeof f;}).filter(function(t,i,a){return a.indexOf(t)===i;}).join(', ')));
             function appendFact(fact) { trivia.append($('<p></p>').text(String(fact.value).replace(/<[^>]*>/g, ''))); }
             items.filter(function (fact) { return !fact.spoiler; }).forEach(appendFact);
             var spoilers = items.filter(function (fact) { return fact.spoiler; });
