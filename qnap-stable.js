@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.22';
+  var VERSION = '0.25.23';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -1001,7 +1001,26 @@
       ? Math.min(100, time / duration * 100)
       : null;
   }
-  function factsDelay() { return 2; }
+  var KP_OPTIONS = [
+    {key:'qnap_kp_rating_days',title:'Кэш рейтингов',values:[30,7,14,60,90],unit:'сут.'},
+    {key:'qnap_kp_facts_days',title:'Кэш фактов',values:[90,7,30,60,180],unit:'сут.'},
+    {key:'qnap_kp_empty_hours',title:'Кэш пустых фактов',values:[24,1,6,12,48,72],unit:'ч.'},
+    {key:'qnap_kp_queue_limit',title:'Размер очереди API',values:[250,30,50,100,150],unit:'запр.'},
+    {key:'qnap_kp_facts_delay',title:'Задержка фактов',values:[2,0,1,3,5,10],unit:'сек.'}
+  ];
+  function kpChoices(option){return option.values.map(function(v){return {value:v,title:v+' '+option.unit};});}
+  function kpOption(index){var o=KP_OPTIONS[index];return savedChoice(o.key,kpChoices(o)).value;}
+  function factsDelay() { return kpOption(4); }
+  function kpOptimizationSettings(back){
+    function show(){
+      Lampa.Select.show({title:'Оптимизация Кинопоиска',items:KP_OPTIONS.map(function(o,i){
+        return {title:o.title,subtitle:savedChoice(o.key,kpChoices(o)).title,index:i};
+      }),onSelect:function(item){
+        var o=KP_OPTIONS[item.index];if(o)selectChoice(o.title,o.key,kpChoices(o),show);
+      },onBack:back});
+    }
+    show();
+  }
   var KP_CACHE_KEY = 'qnap_kp_responses_v2';
   var KP_MOVIE_CACHE_KEY = 'qnap_kp_movie_cache_v1';
   var kpMovieCache = null;
@@ -1032,7 +1051,7 @@
     if (!meta || !meta.title) return;
     var key=kpMovieKey(meta), saved=cachedKpMovie(meta);
     if(saved && saved.data && saved.data.rating) callback(saved.data.rating);
-    if(saved && Date.now()-saved.updated<30*86400000 && saved.data && saved.data.rating) return;
+    if(saved && Date.now()-saved.updated<kpOption(0)*86400000 && saved.data && saved.data.rating) return;
     if(kpRatingPending[key]){kpRatingPending[key].push(callback);return;}
     kpRatingPending[key]=[callback];
     lookupKP(meta,function(score){
@@ -1053,7 +1072,7 @@
   function cacheKpResponse(path, data) {
     var cache = kpCache();
     var isFacts = /\/facts$/.test(path), isSearch = path.charAt(0) === '?' || path.indexOf('/search-by-keyword?') === 0;
-    var days = isFacts ? (data.items.length ? 90 : 1) : isSearch ? (data.items.length ? 30 : 1) : 30;
+    var days = isFacts ? (data.items.length ? kpOption(1) : kpOption(2)/24) : isSearch ? (data.items.length ? kpOption(0) : 1) : kpOption(0);
     cache[path] = { data: data, until: Date.now() + days * 86400000 };
     var size = 0;
     Object.keys(cache).sort(function (a, b) { return cache[b].until - cache[a].until; }).forEach(function (key) {
@@ -1073,7 +1092,7 @@
     if (typeof Lampa.Reguest !== 'function' && typeof $.ajax !== 'function') {
       return callback(cached ? cached.data : null, 'В этой сборке Lampa нет клиента для запроса фактов.');
     }
-    if (factQueue.length >= 250) return callback(cached ? cached.data : null, 'Очередь Кинопоиска занята.');
+    if (factQueue.length >= kpOption(3)) return callback(cached ? cached.data : null, 'Очередь Кинопоиска занята.');
     factQueue.push({ path: path, callback: callback, isCurrent: isCurrent });
     kpPump();
   }
@@ -1143,8 +1162,8 @@
     isCurrent = typeof isCurrent === 'function' ? isCurrent : function(){return true;};
     var movieKey=kpMovieKey(meta), disk=cachedKpMovie(meta);
     if(disk && disk.data) onFilm(disk.data.rating, disk.data.description);
-    if(!ratingOnly && disk && disk.data && disk.data.description && Array.isArray(disk.data.facts) && disk.data.facts.length && Date.now()-disk.updated<90*86400000){onFacts(disk.data.facts);return;}
-    if(ratingOnly && disk && disk.data && disk.data.rating && Date.now()-disk.updated<30*86400000) {onFacts(null);return;}
+    if(!ratingOnly && disk && disk.data && disk.data.description && Array.isArray(disk.data.facts) && disk.data.facts.length && Date.now()-disk.updated<kpOption(1)*86400000){onFacts(disk.data.facts);return;}
+    if(ratingOnly && disk && disk.data && disk.data.rating && Date.now()-disk.updated<kpOption(0)*86400000) {onFacts(null);return;}
     var titles = [meta.title, meta.original_title, meta.qnapParsedTitle].filter(function (title, i, all) { return title && all.map(normalizeTitle).indexOf(normalizeTitle(title)) === i; });
     function found(film) {
       if (!isCurrent()) return;
@@ -2068,6 +2087,7 @@
           },
           { title: 'Подключение к QNAP', subtitle: savedChoice(CONNECTION_MODE_KEY, CONNECTION_MODES).title, action: 'connection_mode' },
           { title: 'Ключ API Кинопоиска', subtitle: kpApiKey ? 'Ключ сохранён' : 'Ключ не задан', action: 'kp_api_key' },
+          { title: 'Оптимизация Кинопоиска', action: 'kp_optimization' },
           { title: 'Задержка MediaInfo', subtitle: mediaInfoDelay + ' сек.', action: 'mediainfo_delay' },
           { title: 'Ключ MediaInfo API', subtitle: mediaInfoApiKey ? 'Ключ сохранён' : 'Не задан', action: 'mediainfo_key' },
           { title: 'Проверить MediaInfo', action: 'mediainfo_test' },
@@ -2087,6 +2107,8 @@
             selectChoice('Подключение к QNAP', CONNECTION_MODE_KEY, CONNECTION_MODES, show);
           } else if (item.action === 'kp_api_key') {
             editKpApiKey(show);
+          } else if (item.action === 'kp_optimization') {
+            kpOptimizationSettings(show);
           } else if (item.action === 'mediainfo_delay') {
             editMediaInfoDelay(show);
           } else if (item.action === 'mediainfo_key') {
