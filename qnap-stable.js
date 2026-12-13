@@ -1027,7 +1027,7 @@
   function cachedKpMovie(meta){return kpMovieDisk()[kpMovieKey(meta)] || null;}
   function primeKpRating(meta, callback){
     if (!meta || !meta.title) return;
-    var key=kpMovieKey(meta), saved=cachedKpMovie(meta);
+    var key=kpSource()+'|'+kpMovieKey(meta), saved=cachedKpMovie(meta);
     if(kpSource()==='unofficial' && saved && saved.data && saved.data.rating) callback(saved.data.rating);
     if(kpSource()==='unofficial' && saved && Date.now()-saved.updated<7*86400000 && saved.data && saved.data.rating) return;
     if(kpRatingPending[key]){kpRatingPending[key].push(callback);return;}
@@ -1224,13 +1224,14 @@
   }
   function poiskGet(path,done){
     if(!poiskApiKey)return done(null,'Ключ PoiskKino не задан.');
+    if(!window.$ || typeof $.ajax!=='function')return done(null,'Нет HTTP-клиента для PoiskKino.');
     $.ajax({url:'https://api.poiskkino.dev/v1.4/'+path,headers:{'X-API-KEY':poiskApiKey},dataType:'json',timeout:12000})
       .done(function(v){done(v,null);}).fail(function(xhr){done(null,'PoiskKino: HTTP '+(xhr.status||'ошибка сети'));});
   }
   function lookupPoisk(meta,onFilm,onFacts,isCurrent,ratingOnly){
     if(!meta || !meta.title)return onFacts(null,'Нет названия фильма.');
     var key=kpMovieKey(meta),disk=poiskMovieCache(),saved=disk[key],old=saved&&saved.data||{};
-    if(old.rating)onFilm(old.rating,old.description);
+    if(old.rating && isCurrent())onFilm(old.rating,old.description);
     if(ratingOnly && old.rating && Date.now()-saved.time<7*86400000){onFacts(null);return;}
     if(!ratingOnly && old.facts && old.facts.length && Date.now()-saved.time<90*86400000){onFacts(old.facts);return;}
     if(poiskPending[key+(ratingOnly?'|rating':'|full')]){
