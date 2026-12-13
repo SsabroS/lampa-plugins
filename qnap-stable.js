@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.17';
+  var VERSION = '0.25.19';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -1007,7 +1007,7 @@
   }
   function saveKpMovie(key, data) {
     var disk = kpMovieDisk(), current = disk[key] && disk[key].data || {};
-    var merged = {id:data.id || current.id, rating:kpRating(data.rating) || current.rating || 0};
+    var merged = {id:data.id || current.id, rating:kpRating(data.rating) || current.rating || 0, description:data.description || current.description || ''};
     if (Array.isArray(data.facts) && data.facts.length) merged.facts = data.facts;
     else if (Array.isArray(current.facts) && current.facts.length) merged.facts = current.facts;
     disk[key] = {data:merged, updated:Date.now()};
@@ -1131,8 +1131,8 @@
     if (!meta || !meta.title) return onFacts(null, 'Фильм не найден.');
     isCurrent = typeof isCurrent === 'function' ? isCurrent : function(){return true;};
     var movieKey=kpMovieKey(meta), disk=cachedKpMovie(meta);
-    if(disk && disk.data && disk.data.rating) onFilm(disk.data.rating);
-    if(!ratingOnly && disk && disk.data && Array.isArray(disk.data.facts) && disk.data.facts.length && Date.now()-disk.updated<90*86400000){onFacts(disk.data.facts);return;}
+    if(disk && disk.data) onFilm(disk.data.rating, disk.data.description);
+    if(!ratingOnly && disk && disk.data && disk.data.description && Array.isArray(disk.data.facts) && disk.data.facts.length && Date.now()-disk.updated<90*86400000){onFacts(disk.data.facts);return;}
     if(ratingOnly && disk && disk.data && disk.data.rating && Date.now()-disk.updated<7*86400000) {onFacts(null);return;}
     var titles = [meta.title, meta.original_title, meta.qnapParsedTitle].filter(function (title, i, all) { return title && all.indexOf(title) === i; });
     function found(film) {
@@ -1148,8 +1148,12 @@
         if(score && isCurrent()){saveKpMovie(movieKey,{id:id,rating:score});onFilm(score);}
       }
       if (rating) deliverRating(rating);
-      if (!rating && !ratingOnly) kpGet('/' + encodeURIComponent(id), function (details) {
-        if (isCurrent() && details) deliverRating(details.ratingKinopoisk);
+      if (!ratingOnly) kpGet('/' + encodeURIComponent(id), function (details) {
+        if (isCurrent() && details) {
+          var overview = details.description || details.shortDescription || '';
+          saveKpMovie(movieKey,{id:id,rating:details.ratingKinopoisk,description:overview});
+          onFilm(kpRating(details.ratingKinopoisk) || rating, overview);
+        }
       }, isCurrent);
       if(ratingOnly){
         if(rating){onFacts(null);return;}
@@ -1434,9 +1438,9 @@
             }
           }, function (result, error) {
             if (!result) { trivia.text(error || 'Не удалось загрузить факты.'); return; }
-            var items = result.filter(function (fact) { return fact && fact.value && (!fact.type || fact.type === 'FACT'); });
+            var items = result.filter(function (fact) { return fact && fact.value && (!fact.type || String(fact.type).toUpperCase() === 'FACT' || String(fact.type).toUpperCase() === 'FACTS'); });
             trivia.empty();
-            if (!items.length) trivia.text(error || 'Интересные факты не найдены.');
+            if (!items.length) trivia.text(error || ('API: записей '+result.length+', фактов 0. Типы: '+result.map(function(f){return f && f.type || 'без типа';}).filter(function(t,i,a){return a.indexOf(t)===i;}).join(', ')));
             function appendFact(fact) { trivia.append($('<p></p>').text(String(fact.value).replace(/<[^>]*>/g, ''))); }
             items.filter(function (fact) { return !fact.spoiler; }).forEach(appendFact);
             var spoilers = items.filter(function (fact) { return fact.spoiler; });
