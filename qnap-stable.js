@@ -1148,16 +1148,26 @@
         if(score && isCurrent()){saveKpMovie(movieKey,{id:id,rating:score});onFilm(score);}
       }
       if (rating) deliverRating(rating);
-      if (!rating || !ratingOnly) kpGet('/' + encodeURIComponent(id), function (details) {
+      if (!rating && !ratingOnly) kpGet('/' + encodeURIComponent(id), function (details) {
         if (isCurrent() && details) deliverRating(details.ratingKinopoisk);
       }, isCurrent);
-      if(ratingOnly){onFacts(null);return;}
+      if(ratingOnly){
+        if(rating){onFacts(null);return;}
+        kpGet('/' + encodeURIComponent(id),function(details){
+          if(isCurrent() && details)deliverRating(details.ratingKinopoisk);
+          onFacts(null);
+        },isCurrent);
+        return;
+      }
       function loadFacts(attempt){
         kpGet('/' + encodeURIComponent(id) + '/facts', function (data,error) {
           if(!isCurrent())return;
           var facts=data && data.items;
           if(Array.isArray(facts) && facts.length){saveKpMovie(movieKey,{id:id,facts:facts});onFacts(facts);return;}
-          if(!error && attempt<2)return setTimeout(function(){loadFacts(attempt+1);},1200*(attempt+1));
+          if(!error && attempt<2){
+            delete kpCache()['/' + encodeURIComponent(id) + '/facts'];
+            return setTimeout(function(){loadFacts(attempt+1);},1200*(attempt+1));
+          }
           var old=cachedKpMovie(meta),previous=old&&old.data&&old.data.facts;
           onFacts(previous&&previous.length?previous:null,error||'Не удалось получить факты: пустой ответ API.');
         },isCurrent);
