@@ -1027,7 +1027,7 @@
   function cachedKpMovie(meta){return kpMovieDisk()[kpMovieKey(meta)] || null;}
   function primeKpRating(meta, callback){
     if (!meta || !meta.title) return;
-    var key=kpSource()+'|'+kpMovieKey(meta), saved=cachedKpMovie(meta);
+    var key=kpSource()+'|'+kpMovieKey(meta), saved=kpSource()==='unofficial'?cachedKpMovie(meta):null;
     if(kpSource()==='unofficial' && saved && saved.data && saved.data.rating) callback(saved.data.rating);
     if(kpSource()==='unofficial' && saved && Date.now()-saved.updated<7*86400000 && saved.data && saved.data.rating) return;
     if(kpRatingPending[key]){kpRatingPending[key].push(callback);return;}
@@ -1139,7 +1139,7 @@
     if (!meta || !meta.title) return onFacts(null, 'Фильм не найден.');
     isCurrent = typeof isCurrent === 'function' ? isCurrent : function(){return true;};
     var movieKey=kpMovieKey(meta), disk=cachedKpMovie(meta);
-    if(disk && disk.data && disk.data.rating) onFilm(disk.data.rating);
+    if(disk && disk.data && disk.data.rating && isCurrent()) onFilm(disk.data.rating);
     if(!ratingOnly && disk && disk.data && Array.isArray(disk.data.facts) && disk.data.facts.length && Date.now()-disk.updated<90*86400000){onFacts(disk.data.facts);return;}
     if(ratingOnly && disk && disk.data && disk.data.rating && Date.now()-disk.updated<7*86400000) {onFacts(null);return;}
     var titles = [meta.title, meta.original_title, meta.qnapParsedTitle].filter(function (title, i, all) { return title && all.indexOf(title) === i; });
