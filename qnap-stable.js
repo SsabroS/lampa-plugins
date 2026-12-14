@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.24';
+  var VERSION = '0.25.25';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -494,6 +494,14 @@
     try { Lampa.Storage.set(key, data, true); } catch (e) {}
   }
 
+  function restorePosition(road, saved) {
+    if (!saved || !(Number(saved.updated) > 0)) return;
+    if (Number(saved.updated) < Number(road.updated || 0) && (road.time || road.percent)) return;
+    road.time = saved.time;
+    road.duration = saved.duration;
+    road.percent = saved.percent;
+  }
+
   function timelineFor(item) {
     try {
       if (Lampa.Timeline && typeof Lampa.Timeline.view === 'function' &&
@@ -504,12 +512,7 @@
         if (!timeline) return null;
         var key = playbackStorageKey(hash, timeline.profile);
         var saved = readPlayback(key);
-        if (saved && (saved.updated > (Number(timeline.updated) || 0) || (!timeline.time && !timeline.percent))) {
-          timeline.time = saved.time;
-          timeline.duration = saved.duration;
-          timeline.percent = saved.percent;
-        }
-        
+        restorePosition(timeline, saved);
         return timeline;
       }
     } catch (e) {}
@@ -522,6 +525,14 @@
     window.__qnap_playback_checkpoints = true;
 
     var api = Lampa.Timeline;
+    // Android re-reads Timeline.view just before handing data to the native player.
+    if (api && api.listener && typeof api.listener.follow === 'function') api.listener.follow('view', function (event) {
+      var data = event && (event.data || event);
+      if (!activePlayback || !data || !data.road || data.hash == null ||
+          String(data.hash) !== String(activePlayback.hash) ||
+          (data.road.profile || 0) !== (activePlayback.profile || 0)) return;
+      restorePosition(data.road, readPlayback(playbackStorageKey(data.hash, data.road.profile)));
+    });
     var originalUpdate = api && api.update;
     if (typeof originalUpdate === 'function') api.update = function (data) {
       if (activePlayback && data && String(data.hash) === String(activePlayback.hash)) rememberPlayback(playbackStorageKey(activePlayback.hash, activePlayback.profile), data.percent, data.time, data.duration);
@@ -557,6 +568,7 @@
       clearInterval(timer);
       timer = null;
       timeline = null;
+      activePlayback = null;
     }
 
     var videoEvents = Lampa.PlayerVideo && Lampa.PlayerVideo.listener;
@@ -572,6 +584,8 @@
       var item = event && (event.qnapPlayback ? event : event.data);
       if (!item || !item.qnapPlayback || !item.timeline || typeof item.timeline.handler !== 'function') return;
       timeline = item.timeline;
+      timeline.qnapResumeTime = Number(timeline.time) || 0;
+      timeline.qnapStartedAt = Date.now();
       activePlayback = timeline;
       savedTime = Number(timeline.time) || 0;
       savedPercent = Number(timeline.percent) || 0;
@@ -591,6 +605,7 @@
       url: streamUrl(nas, item.parentPath, item.name, sid),
       qnapPlayback: true
     };
+    if (storageGet('qnap_force_inner', false) === true) result.launch_player = 'inner';
     var timeline = timelineFor(item);
     if (timeline) {
       var handler = timeline.handler;
@@ -621,6 +636,8 @@
     if (timeline.waiting_for_user || timeline.stop_recording || !isFinite(time) || time <= 0 ||
         !isFinite(duration) || duration <= 0) return;
     var now = Date.now();
+    if (timeline.qnapResumeTime > 10 && time < 5 && now - timeline.qnapStartedAt < 5000 && !force) return;
+    timeline.qnapResumeTime = 0;
     timeline.time = time;
     timeline.duration = duration;
     timeline.percent = Math.min(100, time / duration * 100);
@@ -636,6 +653,9 @@
     if (!video || video.tagName !== 'VIDEO') return;
     var url = video.currentSrc || video.src;
     var playback = url && playbackByUrl[mediaUrlKey(url)];
+    // Capture listeners fire before Lampa decides whether to seek or restart.
+    if (playback && playback.timeline.time > 10 && !playback.timeline.continued &&
+        video.currentTime < 10 && event.type === 'timeupdate') return;
     if (playback) recordTimelinePosition(playback.timeline, video.currentTime, video.duration, event.type !== 'timeupdate');
   }
 
@@ -1834,7 +1854,12 @@
       if (!move(direction) && direction === 'up') Lampa.Controller.toggle('head');
     }
 
+    function refreshOnReturn() {
+      if (!document.hidden) updatePlayback();
+    }
     this.create = function () {
+      window.addEventListener('focus', refreshOnReturn);
+      document.addEventListener('visibilitychange', refreshOnReturn);
       top.append(heading);
       screen.append(top).append(scroll.render().addClass('qnap-syno-test__scroll')).append(infoPanel);
       scroll.append(body);
@@ -1876,6 +1901,8 @@
     this.stop = this.pause;
     this.render = function () { return screen; };
     this.destroy = function () {
+      window.removeEventListener('focus', refreshOnReturn);
+      document.removeEventListener('visibilitychange', refreshOnReturn);
       requestId++;
       cancelInfo();
       scroll.destroy();
@@ -2068,6 +2095,12 @@
       Lampa.Select.show({
         title: 'Дополнительные параметры',
         items: [
+          {
+            title: 'Всегда использовать встроенный плеер Lampa для QNAP',
+            checkbox: true,
+            checked: storageGet('qnap_force_inner', false) === true,
+            onCheck: function (item) { storageSet('qnap_force_inner', !!item.checked); }
+          },
           {
             title: 'Сохранять пароль',
             checkbox: true,
