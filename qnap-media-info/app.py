@@ -1,4 +1,7 @@
 import hmac
+import hashlib
+import mimetypes
+import re
 import json
 import os
 import subprocess
@@ -9,8 +12,10 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Header
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from urllib.parse import quote, urlencode
 
-app = FastAPI(title="QNAP Media Info", version="1.1.0")
+app = FastAPI(title="QNAP Media Info", version="1.2.0")
 
 # Lampa Android TV uses native requests. CORS is kept for optional browser diagnostics.
 app.add_middleware(
@@ -144,6 +149,7 @@ def progress_db():
         path TEXT PRIMARY KEY, time_ms INTEGER NOT NULL,
         duration_ms INTEGER NOT NULL, updated INTEGER NOT NULL
     )""")
+    conn.execute("CREATE TABLE IF NOT EXISTS stream_epoch (path TEXT PRIMARY KEY, epoch INTEGER NOT NULL)")
     return conn
 
 
@@ -238,8 +244,71 @@ def reset_progress(path: str, updated: int = 0, key: str = Query(default="")):
             existing = conn.execute("SELECT updated FROM progress WHERE path=?", (path,)).fetchone()
             if existing:
                 stamp = max(stamp, existing[0] + 1)
+            conn.execute("INSERT INTO stream_epoch(path,epoch) VALUES(?,?) ON CONFLICT(path) DO UPDATE SET epoch=excluded.epoch", (path,stamp))
             conn.execute("""INSERT INTO progress(path,time_ms,duration_ms,updated) VALUES(?,0,0,?)
                 ON CONFLICT(path) DO UPDATE SET time_ms=0,duration_ms=0,updated=excluded.updated""", (path,stamp))
         return {"ok": True, "updated": stamp}
     finally:
         conn.close()
+
+
+# Stable signed URL, independent of the QTS File Station session.
+# Query fields are retained for existing NAS Media Progress APKs.
+VIDEO_SUFFIXES = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".mpg", ".mpeg",
+                  ".m2ts", ".mts", ".ts", ".wmv", ".webm", ".flv", ".vob", ".ogv", ".3gp"}
+
+def stream_secret():
+    secret = os.environ.get("BRIDGE_KEY", "")
+    if not secret:
+        try:
+            secret = BRIDGE_KEY_FILE.read_text(encoding="utf-8").strip()
+        except OSError:
+            pass
+    if not secret:
+        raise HTTPException(503, "Stream key not configured")
+    return secret.encode("utf-8")
+
+def stream_epoch(path):
+    conn = progress_db()
+    try:
+        row = conn.execute("SELECT epoch FROM stream_epoch WHERE path=?", (path,)).fetchone()
+        return row[0] if row else 0
+    finally:
+        conn.close()
+
+def stream_token(path, epoch):
+    return hmac.new(stream_secret(), ("qnap-stream-v1|" + str(epoch) + "|" + path).encode("utf-8"), hashlib.sha256).hexdigest()
+
+def validate_video(path):
+    path = progress_path(path)
+    if Path(path).suffix.lower() not in VIDEO_SUFFIXES:
+        raise HTTPException(400, "Not a supported video")
+    return path
+
+@app.get("/play")
+def prepare_play(path: str, key: str = Query(default="")):
+    check_key(key)
+    path = validate_video(path)
+    safe_media_path(path)
+    epoch = stream_epoch(path)
+    token = stream_token(path, epoch)
+    parent, name = path.rsplit("/", 1)
+    url = "/stream/qnap/" + token + "/" + quote(name, safe="") + "?" + urlencode({
+        "func": "get_viewer", "source_path": parent, "source_file": name
+    }, quote_via=quote)
+    history = progress_history(json.dumps([path]), key)
+    row = history["rows"][0] if history["rows"] else None
+    return {"ok": True, "url": url, "progress": row}
+
+@app.api_route("/stream/qnap/{token}/{name}", methods=["GET", "HEAD"])
+def stream_video(token: str, name: str, source_path: str, source_file: str, func: str = ""):
+    if func != "get_viewer" or name != source_file or "/" in name or not re.fullmatch(r"[a-f0-9]{64}", token):
+        raise HTTPException(404, "Invalid stream")
+    path = validate_video(source_path.rstrip("/") + "/" + source_file)
+    expected = stream_token(path, stream_epoch(path))
+    if not hmac.compare_digest(token, expected):
+        raise HTTPException(403, "Invalid stream token")
+    file = safe_media_path(path)
+    content_type = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
+    return FileResponse(file, media_type=content_type, filename=file.name,
+                        content_disposition_type="inline", headers={"Cache-Control": "private, no-store"})
