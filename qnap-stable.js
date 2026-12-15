@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.32';
+  var VERSION = '0.25.33';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -181,16 +181,18 @@
     callback(new Error('Нет доступного HTTP-клиента Lampa'));
   }
 
-  function mediaInfoGet(path, params, callback) {
+  function mediaInfoGet(path, params, callback, timeoutMs, isolated) {
     var url = MEDIA_INFO_HOST + path + (params && Object.keys(params).length ? '?' + encodeQuery(params) : '');
-    if (request && typeof request.native === 'function') {
+    var timeout = timeoutMs || 35000;
+    var client = isolated && Lampa.Reguest ? new Lampa.Reguest() : request;
+    if (client && typeof client.native === 'function') {
       try {
-        request.timeout(35000);
-        request.native(url, function (raw) {
+        client.timeout(timeout);
+        client.native(url, function (raw) {
           callback(null, raw);
         }, function (err, code) {
           callback(new Error(errorText(err, code)));
-        }, null, { dataType: 'text', timeout: 35000 });
+        }, null, { dataType: 'text', timeout: timeout });
         return;
       } catch (e) {
         console.warn('[LAN Media] MediaInfo native request failed, fallback to ajax');
@@ -200,7 +202,7 @@
       $.ajax({
         url: url,
         type: 'GET',
-        timeout: 35000,
+        timeout: timeout,
         cache: false,
         dataType: 'text'
       }).done(function (raw) {
@@ -511,6 +513,72 @@
   // Companion API: canonical File Station path, seconds, Unix milliseconds.
   // Keep direct QNAP playback unchanged; APK resolves source_path/source_file from the URL.
   var companionHistory = Object.create(null);
+  var companionCacheKey = 'qnap_companion_history_v1';
+  var companionCacheDirty = false;
+  var companionCacheTimer = null;
+  var recentPlaybackPath = '';
+  try {
+    var cachedHistory = JSON.parse(window.localStorage.getItem(companionCacheKey) || '{}');
+    Object.keys(cachedHistory).forEach(function(path) {
+      var row = cachedHistory[path];
+      if (row && isFinite(Number(row.updated)) && Number(row.updated) > 0 &&
+          isFinite(Number(row.time)) && Number(row.time) >= 0 &&
+          isFinite(Number(row.duration)) && Number(row.duration) >= Number(row.time)) {
+        companionHistory[path] = {time:Number(row.time),duration:Number(row.duration),
+          percent:Number(row.duration) ? Number(row.time) / Number(row.duration) * 100 : 0,
+          updated:Number(row.updated)};
+      }
+    });
+  } catch(e) {}
+  function flushCompanionCache() {
+    clearTimeout(companionCacheTimer);
+    companionCacheTimer = null;
+    if (!companionCacheDirty) return;
+    try {
+      var saved = {};
+      Object.keys(companionHistory).sort(function(a,b) {
+        return companionHistory[b].updated - companionHistory[a].updated;
+      }).slice(0,1500).forEach(function(path) { saved[path] = companionHistory[path]; });
+      window.localStorage.setItem(companionCacheKey, JSON.stringify(saved));
+      companionCacheDirty = false;
+    } catch(e) {}
+  }
+  function cacheCompanionRow(row) {
+    if (!row || typeof row.path !== 'string') return false;
+    var time=Number(row.time), duration=Number(row.duration), updated=Number(row.updated);
+    if (!isFinite(time) || time < 0 || !isFinite(duration) || duration < time ||
+        !isFinite(updated) || updated <= 0) return false;
+    var previous=companionHistory[row.path];
+    if (previous && updated <= previous.updated) return false;
+    companionHistory[row.path] = {time:time,duration:duration,
+      percent:duration ? time/duration*100 : 0,updated:updated};
+    companionCacheDirty = true;
+    if (!companionCacheTimer) companionCacheTimer = setTimeout(flushCompanionCache,100);
+    return true;
+  }
+  window.addEventListener('pagehide', flushCompanionCache);
+  // A small isolated query avoids waiting for the whole folder or MediaInfo.
+  var quickHistoryBusy = false;
+  function refreshRecentProgress(path, callback) {
+    if (!path || !mediaInfoApiKey || quickHistoryBusy) return;
+    quickHistoryBusy = true;
+    var done = false;
+    var timeout = setTimeout(function(){ finish(null,null); },2200);
+    function finish(error, raw) {
+      if (done) return;
+      done = true;
+      clearTimeout(timeout);
+      quickHistoryBusy = false;
+      if (!error && raw) try {
+        var data = parseJson(raw);
+        if (data && data.ok && Array.isArray(data.rows)) data.rows.forEach(function(row) {
+          if (row && row.path === path) cacheCompanionRow(row);
+        });
+      } catch(e) {}
+      callback();
+    }
+    mediaInfoGet('/progress/history',{key:mediaInfoApiKey,paths:JSON.stringify([path])},finish,2000,true);
+  }
   var companionBusy = false;
   var companionLast = 0;
   var companionScope = '';
@@ -540,12 +608,10 @@
             var time = Number(row.time), duration = Number(row.duration), updated = Number(row.updated);
             if (!isFinite(time) || time < 0 || !isFinite(duration) || duration < 0 ||
                 !isFinite(updated) || updated <= 0 || time > duration) return;
-            var previous = companionHistory[row.path];
-            if (!previous || updated >= previous.updated) companionHistory[row.path] = {
-              time: time, duration: duration, percent: duration ? time / duration * 100 : 0, updated: updated
-            };
+            cacheCompanionRow(row);
           });
         } catch (e) { companionBusy = false; callback(); return; }
+        callback();
         batch();
       });
     }
@@ -594,10 +660,7 @@
           var time = Number(row.time), duration = Number(row.duration), updated = Number(row.updated);
           if (!isFinite(time) || time < 0 || !isFinite(duration) || duration < time ||
               !isFinite(updated) || updated <= 0) return;
-          var old = companionHistory[path];
-          if (!old || updated >= old.updated) companionHistory[path] = {
-            time: time, duration: duration, percent: duration ? time / duration * 100 : 0, updated: updated
-          };
+          cacheCompanionRow(row);
         });
       } catch (e) {}
       done();
@@ -814,10 +877,7 @@
             var time = Number(row.time), duration = Number(row.duration), updated = Number(row.updated);
             if (isFinite(time) && time >= 0 && isFinite(duration) && duration >= time &&
                 isFinite(updated) && updated > 0) {
-              var old = companionHistory[path];
-              if (!old || updated >= old.updated) companionHistory[path] = {
-                time: time, duration: duration, percent: duration ? time / duration * 100 : 0, updated: updated
-              };
+              cacheCompanionRow(row);
             }
           }
           done(MEDIA_INFO_HOST + result.url);
@@ -856,6 +916,7 @@
       if (video.timeline && Lampa.Platform && typeof Lampa.Platform.is === 'function' && Lampa.Platform.is('android')) {
         video.playlist = [{ url: video.url, title: video.title, timeline: video.timeline }];
       }
+      recentPlaybackPath = companionPath(entry);
       activePlayback = video.timeline || null;
       Lampa.Player.play(video);
       if (queue.length) Lampa.Player.playlist(queue);
@@ -1822,7 +1883,8 @@
               var reset = {time:0,duration:0,percent:0,updated:Date.now()};
               try { window.localStorage.setItem(key, JSON.stringify(reset)); } catch (e) {}
               try { Lampa.Storage.set(key, reset, true); } catch (e) {}
-              companionHistory[companionPath(entry)] = reset;
+              cacheCompanionRow({path:companionPath(entry),time:0,duration:0,updated:reset.updated});
+              flushCompanionCache();
               timeline.time = timeline.duration = timeline.percent = 0;
               timeline.updated = reset.updated;
               if (mediaInfoApiKey) mediaInfoGet('/progress/reset', {key:mediaInfoApiKey,path:companionPath(entry),updated:reset.updated}, function(error, raw) {
@@ -2059,12 +2121,32 @@
       if (!move(direction) && direction === 'up') Lampa.Controller.toggle('head');
     }
 
+    var quickUntil = 0, lastHistoryTick = 0, lastFullRefresh = 0;
     function refreshOnReturn() {
-      if (!document.hidden) updatePlayback();
+      if (document.hidden) return;
+      updatePlayback(true);
+      if (recentPlaybackPath && fileCards.some(function(card) {
+        return companionPath(card.entry) === recentPlaybackPath;
+      })) {
+        quickUntil = Date.now() + 15000;
+        refreshRecentProgress(recentPlaybackPath, function(){ updatePlayback(true); });
+      } else updatePlayback();
     }
     var companionTimer = null;
     this.create = function () {
-      companionTimer = setInterval(function () { if (started && !document.hidden) updatePlayback(); }, 8000);
+      companionTimer = setInterval(function () {
+        var now = Date.now(), gap = now - lastHistoryTick;
+        lastHistoryTick = now;
+        if (!started || document.hidden) return;
+        // Android can suspend the WebView without a visibility event.
+        if (gap > 2500 && recentPlaybackPath) refreshOnReturn();
+        if (now < quickUntil && recentPlaybackPath) {
+          refreshRecentProgress(recentPlaybackPath,function(){updatePlayback(true);});
+        } else if (now - lastFullRefresh >= 8000) {
+          lastFullRefresh = now;
+          updatePlayback();
+        }
+      }, 1000);
       window.addEventListener('focus', refreshOnReturn);
       document.addEventListener('visibilitychange', refreshOnReturn);
       top.append(heading);
@@ -2076,6 +2158,7 @@
     };
     this.start = function () {
       started = true;
+      refreshOnReturn();
       Lampa.Controller.add('qnap_syno_test_panel', {
         toggle: function () { panelFocus(panelIndex); },
         up: function () {
@@ -2092,7 +2175,7 @@
       });
       Lampa.Controller.add('content', {
         toggle: function () {
-          updatePlayback();
+          refreshOnReturn();
           Lampa.Controller.collectionSet(scroll.render());
           Lampa.Controller.collectionFocus(last || false, scroll.render());
         },
