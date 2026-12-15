@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.31';
+  var VERSION = '0.25.32';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -786,14 +786,57 @@
     if (playback) recordTimelinePosition(playback.timeline, video.currentTime, video.duration, event.type !== 'timeupdate');
   }
 
+  // Formovie identifies a video by its exact URL. The NAS signs a stable
+  // address that has no QTS session ID; existing companion APK recognizes
+  // the source_path/source_file query parameters.
+  function prepareStablePlayback(entry, nas, callback) {
+    var finished = false;
+    var timer = setTimeout(function () { done(''); }, 2500);
+    function done(url) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      callback(url);
+    }
+    if (!mediaInfoApiKey || !nas || nas.host !== 'http://192.168.1.62:8080') {
+      done('');
+      return;
+    }
+    var path = companionPath(entry);
+    mediaInfoGet('/play', { key: mediaInfoApiKey, path: path }, function(error, raw) {
+      if (finished) return;
+      if (!error) try {
+        var result = parseJson(raw);
+        if (result && result.ok === true && typeof result.url === 'string' &&
+            /^\/stream\/qnap\/[a-f0-9]{64}\/[^?]+\?/.test(result.url)) {
+          var row = result.progress;
+          if (row && row.path === path) {
+            var time = Number(row.time), duration = Number(row.duration), updated = Number(row.updated);
+            if (isFinite(time) && time >= 0 && isFinite(duration) && duration >= time &&
+                isFinite(updated) && updated > 0) {
+              var old = companionHistory[path];
+              if (!old || updated >= old.updated) companionHistory[path] = {
+                time: time, duration: duration, percent: duration ? time / duration * 100 : 0, updated: updated
+              };
+            }
+          }
+          done(MEDIA_INFO_HOST + result.url);
+          return;
+        }
+      } catch (e) {}
+      done('');
+    });
+  }
+
   function playFile(entry, playlist, nas) {
     login(nas, function (error, sid) {
       if (error) {
         note('Не удалось открыть видео: ' + error.message);
         return;
       }
-      function launch() {
+      function launch(stableUrl) {
       var video = makePlayerItem(entry, sid, nas);
+      if (stableUrl) video.url = stableUrl;
       if (video.timeline) {
         var local = readPlayback(playbackStorageKey(video.timeline.hash, video.timeline.profile));
         var remote = companionHistory[companionPath(entry)];
@@ -802,7 +845,9 @@
         video.position = Math.round(Number(video.timeline.time) || 0);
       }
       var queue = (playlist || []).map(function (item) {
-        return makePlayerItem(item, sid, nas);
+        var next = makePlayerItem(item, sid, nas);
+        if (stableUrl && companionPath(item) === companionPath(entry)) next.url = stableUrl;
+        return next;
       });
       playbackByUrl = Object.create(null);
       queue.concat(video).forEach(function (item) {
@@ -815,8 +860,12 @@
       Lampa.Player.play(video);
       if (queue.length) Lampa.Player.playlist(queue);
       }
-      // Read the selected file before launch, with a bounded offline fallback.
-      fetchResume(entry, launch);
+      // Stable LAN streaming is preferred. Keep the original File Station
+      // playback as a fallback if the service or the file is unavailable.
+      prepareStablePlayback(entry, nas, function (url) {
+        if (url) launch(url);
+        else fetchResume(entry, function () { launch(''); });
+      });
     });
   }
 
