@@ -1860,7 +1860,7 @@
               image.on('load', function () { card.poster.addClass('is-loaded'); });
               // Shared persistent cache on QNAP; direct source remains the fallback.
               var posterPath = String(meta.path || '');
-              var cachedUrl = /^\/[A-Za-z0-9_-]{1,160}\.(?:jpg|jpeg|png|webp)$/i.test(posterPath)
+              var cachedUrl = setting('syno_poster_cache_enabled', true) !== false && /^\/[A-Za-z0-9_-]{1,160}\.(?:jpg|jpeg|png|webp)$/i.test(posterPath)
                 ? 'http://192.168.1.62:8789/poster/' + posterPath.slice(1) : '';
               var usingCache = !!cachedUrl;
               image.on('error', function () {
@@ -2089,51 +2089,73 @@
     ],onSelect:function(item){if(item&&item.action)item.action();},onBack:showSettings});
   }
   function showSettings() {
-    function editDelay() {
-      Lampa.Select.show({
-        title: 'Задержка MediaInfo',
-        items: INFO_DELAYS.map(function (seconds) {
-          return { title: seconds + ' сек.', selected: seconds === mediaInfoDelay(), seconds: seconds };
-        }),
-        onSelect: function (item) {
-          if (item && INFO_DELAYS.indexOf(item.seconds) !== -1) saveSetting(INFO_DELAY_KEY, item.seconds);
-          showSettings();
-        },
-        onBack: showSettings
-      });
+    function menu(title,items,back) {
+      Lampa.Select.show({title:title,items:items,onSelect:function(item){
+        if(item && typeof item.action === 'function') item.action();
+      },onBack:back});
     }
-
-    Lampa.Select.show({
-      title: TITLE + ' — настройки',
-      items: [
-        {
-          title: 'Сохранять пароль',
-          checkbox: true,
-          checked: setting(SAVE_PASSWORD_KEY, false) === true,
-          onCheck: function (item) {
-            if (!item.checked && !saveSetting(CREDENTIAL_KEY, '')) return;
-            if (saveSetting(SAVE_PASSWORD_KEY, !!item.checked) && item.checked && !rememberedLogin()) {
+    function connection() {
+      menu(TITLE+' — подключение',[
+        {title:'Адрес Synology',subtitle:origin,action:function(){editAddress(connection);}},
+        {title:'Сохранять пароль',checkbox:true,checked:setting(SAVE_PASSWORD_KEY,false)===true,
+          onCheck:function(item){
+            if(!item.checked && !saveSetting(CREDENTIAL_KEY,''))return;
+            if(saveSetting(SAVE_PASSWORD_KEY,!!item.checked)&&item.checked&&!rememberedLogin())
               Lampa.Noty.show('Пароль сохранится после следующего входа в DSM.');
-            }
-          }
-        },
-        {
-          title: 'Показывать MediaInfo',
-          checkbox: true,
-          checked: mediaInfoEnabled(),
-          onCheck: function (item) { saveSetting(INFO_ENABLED_KEY, !!item.checked); }
-        },
-        { title: 'Задержка MediaInfo', subtitle: mediaInfoDelay() + ' сек.', action: editDelay },
-        { title: 'Оптимизация', action: showOptimization },
-        { title: 'Адрес Synology', subtitle: origin, action: function () { editAddress(showSettings); } },
-        { title: 'Сменить учётную запись', action: function () {
-          changeAccount();
-          showMainMenu();
-        } }
-      ],
-      onSelect: function (item) { if (item && item.action) item.action(); },
-      onBack: showMainMenu
-    });
+          }},
+        {title:'Сменить учётную запись',action:function(){changeAccount();showMainMenu();}}
+      ],showSettings);
+    }
+    function playback() {
+      menu(TITLE+' — воспроизведение',[
+        {title:'Постоянные ссылки LAN',subtitle:'Автоматически · сервер 8788'},
+        {title:'Прогресс просмотра',subtitle:'Сервер + локальная копия · автоматически'},
+        {title:'Синхронизация',subtitle:'Интервал задаётся в NAS Media Progress'}
+      ],showSettings);
+    }
+    function editDelay() {
+      Lampa.Select.show({title:'Задержка MediaInfo',items:INFO_DELAYS.map(function(seconds){
+        return {title:seconds+' сек.',selected:seconds===mediaInfoDelay(),seconds:seconds};
+      }),onSelect:function(item){
+        if(item&&INFO_DELAYS.indexOf(item.seconds)!==-1)saveSetting(INFO_DELAY_KEY,item.seconds);
+        appearance();
+      },onBack:appearance});
+    }
+    function appearance() {
+      menu(TITLE+' — постеры и MediaInfo',[
+        {title:'Общий кэш постеров на QNAP',checkbox:true,checked:setting('syno_poster_cache_enabled',true)!==false,
+          onCheck:function(item){saveSetting('syno_poster_cache_enabled',!!item.checked);}},
+        {title:'Показывать MediaInfo',checkbox:true,checked:mediaInfoEnabled(),
+          onCheck:function(item){saveSetting(INFO_ENABLED_KEY,!!item.checked);}},
+        {title:'Задержка MediaInfo',subtitle:mediaInfoDelay()+' сек.',action:editDelay}
+      ],showSettings);
+    }
+    function diagnose() {
+      var jobs=[
+        {title:'MediaInfo / сервер прогресса',url:'http://192.168.1.118:8788/health'},
+        {title:'Кэш постеров',url:'http://192.168.1.62:8789/health'}
+      ],results=[],index=0;
+      function next() {
+        if(index>=jobs.length){menu(TITLE+' — диагностика',results.concat([{title:'Повторить проверку',action:diagnose}]),showSettings);return;}
+        var job=jobs[index++],done=false,timer=setTimeout(function(){finish(null);},3500);
+        function finish(raw){if(done)return;done=true;clearTimeout(timer);var ok=false;
+          try{ok=(typeof raw==='string'?JSON.parse(raw):raw).ok===true;}catch(e){}
+          results.push({title:job.title,subtitle:ok?'Работает':'Недоступен / проверь настройки'});next();
+        }
+        try{
+          if(Lampa.Reguest){var net=new Lampa.Reguest();net.timeout(3000);net.native(job.url,finish,function(){finish(null);},null,{dataType:'text'});}
+          else $.ajax({url:job.url,dataType:'text',timeout:3000}).done(finish).fail(function(){finish(null);});
+        }catch(e){finish(null);}
+      }
+      next();
+    }
+    menu(TITLE+' — настройки',[
+      {title:'Подключение',subtitle:'Адрес, учётная запись и пароль',action:connection},
+      {title:'Воспроизведение и прогресс',action:playback},
+      {title:'Постеры и MediaInfo',action:appearance},
+      {title:'Кинопоиск и кэш',action:showOptimization},
+      {title:'Диагностика сервисов',action:diagnose}
+    ],showMainMenu);
   }
 
   function showMainMenu() {
