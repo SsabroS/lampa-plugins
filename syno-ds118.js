@@ -396,14 +396,20 @@
     }
   }
 
+  function deletableFolder(entry) {
+    return !!entry && entry.folder === true && isVideoPath(entry.path) && entry.path.indexOf(VIDEO_ROOT + '/') === 0 &&
+      entry.path.split('/').slice(1).every(function(part){return part && !/^[.@#]/.test(part) && !/[\\\x00-\x1f]/.test(part);}) &&
+      entry.title === entry.path.split('/').pop();
+  }
+
   function inspectDeletion(entry, current, callback) {
     if (!current || current !== session || !apis || !apis[DELETE]) {
       callback(new Error('Удаление недоступно в этом сеансе DSM.'));
       return;
     }
-    if (!entry || entry.folder || !VIDEO.test(entry.title) || !isVideoPath(entry.path) ||
-        entry.path === VIDEO_ROOT || entry.path.split('/').indexOf('#recycle') !== -1) {
-      callback(new Error('В плагине можно удалять только видеофайлы из папки video.'));
+    if (!entry || (entry.folder ? !deletableFolder(entry) : (!VIDEO.test(entry.title) || !isVideoPath(entry.path) ||
+        entry.path === VIDEO_ROOT || entry.path.split('/').indexOf('#recycle') !== -1))) {
+      callback(new Error('Удалять можно только видеофайлы и обычные подпапки video.'));
       return;
     }
 
@@ -416,9 +422,9 @@
         return;
       }
       var rows = data && Array.isArray(data.files) ? data.files : [];
-      var file = rows.filter(function (row) { return row && row.path === entry.path && row.isdir === false; })[0];
+      var file = rows.filter(function (row) { return row && row.path === entry.path && row.isdir === !!entry.folder; })[0];
       if (!file) {
-        callback(new Error('Видео больше не найдено. Обнови папку.'));
+        callback(new Error('Объект больше не найден. Обнови папку.'));
         return;
       }
       var additional = file.additional || {};
@@ -455,7 +461,30 @@
         callback(new Error('Сменился сеанс DSM. Попробуй ещё раз.'));
         return;
       }
-      call(DELETE, 'delete', { path: JSON.stringify([entry.path]), recursive: 'false' }, current, true, callback);
+      if (!entry.folder) {
+        call(DELETE, 'delete', { path: JSON.stringify([entry.path]), recursive: 'false' }, current, true, callback);
+        return;
+      }
+      call(DELETE, 'start', { path: JSON.stringify([entry.path]), recursive: 'true', accurate_progress: 'false' }, current, true, function(error, result){
+        if (!isCurrent()) return;
+        if (error || !result || typeof result.taskid !== 'string' || !result.taskid) { callback(error || new Error('DSM не вернул идентификатор удаления.')); return; }
+        var taskid = result.taskid, attempts = 0;
+        function poll(){
+          if (!isCurrent()) return;
+          if (current !== session || ++attempts > 120) { callback(new Error('Удаление ещё не подтверждено. Обнови папку позже.')); return; }
+          call(DELETE, 'status', {taskid:valueFor(DELETE,taskid)}, current, false, function(error,data){
+            if (!isCurrent()) return;
+            if (error || !data) { callback(error || new Error('Не удалось проверить удаление.')); return; }
+            if (data.finished !== true) { setTimeout(poll,1000); return; }
+            var parent = entry.path.slice(0,entry.path.lastIndexOf('/'));
+            readFolder(parent,isCurrent,function(err,entries){
+              if (!isCurrent()) return;
+              callback(err || (entries.some(function(item){return item.path===entry.path;}) ? new Error('Папка осталась на Synology.') : null));
+            });
+          });
+        }
+        poll();
+      });
     });
   }
 
@@ -1635,7 +1664,7 @@
         pendingRemoval = null;
         if (error) Lampa.Noty.show(errorMessage(error));
         if (reload) {
-          Lampa.Noty.show('Видео удалено с Synology.');
+          Lampa.Noty.show(entry.folder ? 'Папка удалена с Synology.' : 'Видео удалено с Synology.');
           load();
         }
         Lampa.Controller.toggle('content');
@@ -1657,7 +1686,7 @@
           title: 'Удалить с Synology «' + titleForDialog(entry.title) + '»?',
           items: [
             { title: 'Отмена', selected: true },
-            { title: 'Удалить файл', subtitle: 'Если корзина выключена, файл не восстановить.', remove: true }
+            { title: entry.folder ? 'Удалить папку со всем содержимым' : 'Удалить файл', subtitle: 'Если корзина выключена, восстановление не гарантировано.', remove: true }
           ],
           onSelect: function (choice) {
             if (!isCurrent() || operation.confirmed) return;
@@ -1772,6 +1801,8 @@
       });
       if (entry && !entry.folder) {
         item.on('hover:long', function () { enterPanel(entry, item[0]); });
+      } else if (entry && deletableFolder(entry)) {
+        item.on('hover:long', function () { confirmRemoval(entry, item[0]); });
       }
       item.on('hover:enter', function () {
         if (!pendingRemoval) action();
