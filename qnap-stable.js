@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.35';
+  var VERSION = '0.25.36';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -796,7 +796,6 @@
       url: streamUrl(nas, item.parentPath, item.name, sid),
       qnapPlayback: true
     };
-    if (storageGet('qnap_force_inner', false) === true) result.launch_player = 'inner';
     var timeline = timelineFor(item);
     if (timeline) {
       var handler = timeline.handler;
@@ -1803,19 +1802,44 @@
       }, mediaInfoDelay * 1000);
     }
 
+    function deletableFolder(entry) {
+      if (!entry || entry.folder !== true || typeof entry.name !== 'string' || typeof entry.parentPath !== 'string' || typeof entry.path !== 'string') return false;
+      if (!/^\/Public(?:\/[^/]+)*$/.test(entry.parentPath) || entry.path !== entry.parentPath + '/' + entry.name) return false;
+      if (entry.path.split('/').slice(1).some(function(part){return !part || /^[.@#]/.test(part) || /[\\\x00-\x1f]/.test(part);})) return false;
+      if (/^\[?HDD\s+\d+\]?$/i.test(entry.name.trim())) return false;
+      if (!entry.name || /[\\/]/.test(entry.name)) return false;
+      return true;
+    }
+
+    function folderActions(entry) {
+      if (deletingFile) return;
+      var current = requestId;
+      var items = [{title:'Скрыть папку',hide:true}];
+      if (deletableFolder(entry)) items.push({title:'Удалить папку',remove:true});
+      items.push({title:'Отмена',selected:true});
+      Lampa.Select.show({title:entry.title,items:items,onSelect:function(choice){
+        if (!choice || current !== requestId || deletingFile) return;
+        if (choice.hide) hideFolder(entry.path,entry.title,load);
+        else if (choice.remove) confirmDelete(entry);
+        else Lampa.Controller.toggle('content');
+      },onBack:function(){Lampa.Controller.toggle('content');}});
+    }
+
     function confirmDelete(entry) {
-      if (deletingFile || entry.folder || !VIDEO_EXT.test(entry.name) || /[\\/]/.test(entry.name) || !entry.parentPath) return;
+      if (deletingFile || !entry || !entry.parentPath) return;
+      var folder = entry.folder === true;
+      if (folder ? !deletableFolder(entry) : (!VIDEO_EXT.test(entry.name) || /[\\/]/.test(entry.name))) return;
       var current = requestId;
       Lampa.Select.show({
         title: 'Удалить с QNAP: ' + entry.name + '?',
         items: [
           { title: 'Отмена', selected: true },
-          { title: 'Удалить файл', deleteFile: true }
+          { title: folder ? 'Удалить папку со всем содержимым' : 'Удалить файл', subtitle: folder ? 'Включая вложенные папки и файлы. Без корзины восстановление не гарантировано.' : '', deleteFile: true }
         ],
         onBack: function () { Lampa.Controller.toggle('content'); },
         onSelect: function (choice) {
           Lampa.Controller.toggle('content');
-          if (!choice.deleteFile || deletingFile || current !== requestId) return;
+          if (!choice || !choice.deleteFile || deletingFile || current !== requestId) return;
           deletingFile = true;
 
           function finish(message, success) {
@@ -1827,7 +1851,7 @@
           login(nas, function (error, sid) {
             if (error) return finish('Не удалось войти на QNAP: ' + error.message);
             listFolder(nas, entry.parentPath, function (checkError, entries) {
-            if (checkError || current !== requestId || !entries.some(function (file) { return !file.dir && file.name === entry.name && (!entry.size || Number(file.size) === Number(entry.size)); })) return finish('Файл изменился или недоступен. Обнови папку.');
+            if (checkError || current !== requestId || !entries.some(function (file) { return !!file.dir === folder && file.name === entry.name && (folder ? file.path === entry.path : (!entry.size || Number(file.size) === Number(entry.size))); })) return finish('Объект изменился или недоступен. Обнови папку.');
             httpGet(nas, '/cgi-bin/filemanager/utilRequest.cgi', {
               func: 'delete',
               sid: sid,
@@ -1835,7 +1859,7 @@
               file_total: 1,
               file_name: entry.name,
               v: 1,
-              force: 1
+              force: folder ? 0 : 1
             }, function (failure, raw) {
               var result;
               try { result = typeof raw === 'string' ? parseJson(raw) : raw; } catch (e) {}
@@ -1845,10 +1869,10 @@
               if (code === '17' && sessions[nas.host] && sessions[nas.host].sid === sid) delete sessions[nas.host];
               function verify(attempt) { listFolder(nas, entry.parentPath, function (listError, entries) {
                 if (!listError && !entries.some(function (file) { return file.name === entry.name; })) {
-                  return finish('Файл больше не отображается в папке QNAP', true);
+                  return finish(folder ? 'Папка удалена с QNAP' : 'Файл больше не отображается в папке QNAP', true);
                 }
                 if (code === '17') return finish('Сеанс QNAP истёк. Повтори удаление.');
-                if (code === '1' && attempt < 2) return setTimeout(function () {
+                if (code === '1' && attempt < (folder ? 30 : 2)) return setTimeout(function () {
                   if (result && /^\d+$/.test(String(result.pid || ''))) {
                     httpGet(nas, '/cgi-bin/filemanager/utilRequest.cgi', {func:'get_delete_status',sid:sid,pid:result.pid}, function () { verify(attempt + 1); });
                   } else verify(attempt + 1);
@@ -1857,7 +1881,7 @@
                 // Only expose numeric firmware error values. Messages may include paths or session data.
                 var diagnostic = /^-?\d+$/.test(String(reason)) ? ', ошибка ' + reason : '';
                 var detail = /^\d+$/.test(code) ? 'Код QNAP ' + code + diagnostic : (failure ? failure.message : '');
-                finish('Файл остался в папке или список недоступен.' + (detail ? ' ' + detail : ''));
+                finish((folder ? 'Удаление папки не подтверждено.' : 'Файл остался в папке или список недоступен.') + (detail ? ' ' + detail : ''));
               }); }
               verify(0);
             });
@@ -2032,7 +2056,7 @@
             playFile(entry, playlist, nas);
           }
         }, entry);
-        if (entry.folder) item.on('hover:long', function () { hideFolder(entry.path, entry.title, load); });
+        if (entry.folder) item.on('hover:long', function () { folderActions(entry); });
         grid.append(item);
         if (folder.focus === entry.path || !last) last = item[0];
       });
@@ -2410,7 +2434,6 @@
         toggle('Общий кэш постеров на QNAP','qnap_poster_cache_enabled',true),
         toggle('Автозагрузка MediaInfo при выборе фильма','qnap_auto_probe',true),
         {title:'Задержка MediaInfo',subtitle:mediaInfoDelay+' сек.',action:function(){editMediaInfoDelay(appearance);}},
-        toggle('Принудительно встроенный плеер Lampa','qnap_force_inner',false),
         {title:'Скрытые папки',subtitle:String(hiddenFolders().length),action:function(){restoreHiddenFolders(appearance);}}
       ],show);
     }
@@ -2443,7 +2466,7 @@
     function show() {
       menu('QNAP — настройки',[
         {title:'Подключение',subtitle:'LAN, HTTPS, пароль и ключ',action:connection},
-        {title:'Интерфейс и плеер',subtitle:'Постеры, MediaInfo, плеер и папки',action:appearance},
+        {title:'Интерфейс',subtitle:'Постеры, MediaInfo и папки',action:appearance},
         {title:'Кинопоиск и кэш',action:kinopoisk},
         {title:'Диагностика сервисов',action:diagnose}
       ],mainMenu);
