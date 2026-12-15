@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.36';
+  var VERSION = '0.25.37';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -1819,8 +1819,14 @@
       items.push({title:'Отмена',selected:true});
       Lampa.Select.show({title:entry.title,items:items,onSelect:function(choice){
         if (!choice || current !== requestId || deletingFile) return;
-        if (choice.hide) hideFolder(entry.path,entry.title,load);
-        else if (choice.remove) confirmDelete(entry);
+        if (choice.hide || choice.remove) {
+          Lampa.Controller.toggle('content');
+          setTimeout(function(){
+            if (current !== requestId || deletingFile) return;
+            if (choice.hide) hideFolder(entry.path,entry.title,load);
+            else confirmDelete(entry);
+          },100);
+        }
         else Lampa.Controller.toggle('content');
       },onBack:function(){Lampa.Controller.toggle('content');}});
     }
@@ -1834,8 +1840,8 @@
         title: 'Удалить с QNAP: ' + entry.name + '?',
         items: [
           { title: 'Отмена', selected: true },
-          { title: folder ? 'Удалить папку со всем содержимым' : 'Удалить файл', subtitle: folder ? 'Включая вложенные папки и файлы. Без корзины восстановление не гарантировано.' : '', deleteFile: true }
-        ],
+          { title: folder ? 'Удалить через File Station' : 'Удалить файл', subtitle: folder ? 'Обычное удаление папки со всем содержимым' : '', deleteFile: true }
+        ].concat(folder ? [{title:'Удалить без корзины',subtitle:'Навсегда, включая все вложенные файлы и папки',deleteFile:true,forceDelete:true}] : []),
         onBack: function () { Lampa.Controller.toggle('content'); },
         onSelect: function (choice) {
           Lampa.Controller.toggle('content');
@@ -1852,15 +1858,10 @@
             if (error) return finish('Не удалось войти на QNAP: ' + error.message);
             listFolder(nas, entry.parentPath, function (checkError, entries) {
             if (checkError || current !== requestId || !entries.some(function (file) { return !!file.dir === folder && file.name === entry.name && (folder ? file.path === entry.path : (!entry.size || Number(file.size) === Number(entry.size))); })) return finish('Объект изменился или недоступен. Обнови папку.');
-            httpGet(nas, '/cgi-bin/filemanager/utilRequest.cgi', {
-              func: 'delete',
-              sid: sid,
-              path: entry.parentPath,
-              file_total: 1,
-              file_name: entry.name,
-              v: 1,
-              force: folder ? 0 : 1
-            }, function (failure, raw) {
+            if (sessions[nas.host] && sessions[nas.host].sid) sid = sessions[nas.host].sid;
+            var params = {func:'delete',sid:sid,path:entry.parentPath,file_total:1,file_name:entry.name,v:1};
+            if (!folder || choice.forceDelete) params.force = 1;
+            httpGet(nas, '/cgi-bin/filemanager/utilRequest.cgi', params, function (failure, raw) {
               var result;
               try { result = typeof raw === 'string' ? parseJson(raw) : raw; } catch (e) {}
               var code = result ? String(result.status) : '';
@@ -1872,7 +1873,7 @@
                   return finish(folder ? 'Папка удалена с QNAP' : 'Файл больше не отображается в папке QNAP', true);
                 }
                 if (code === '17') return finish('Сеанс QNAP истёк. Повтори удаление.');
-                if (code === '1' && attempt < (folder ? 30 : 2)) return setTimeout(function () {
+                if ((code === '1' || (folder && result && /^\d+$/.test(String(result.pid || '')))) && attempt < (folder ? 60 : 2)) return setTimeout(function () {
                   if (result && /^\d+$/.test(String(result.pid || ''))) {
                     httpGet(nas, '/cgi-bin/filemanager/utilRequest.cgi', {func:'get_delete_status',sid:sid,pid:result.pid}, function () { verify(attempt + 1); });
                   } else verify(attempt + 1);
@@ -1881,7 +1882,7 @@
                 // Only expose numeric firmware error values. Messages may include paths or session data.
                 var diagnostic = /^-?\d+$/.test(String(reason)) ? ', ошибка ' + reason : '';
                 var detail = /^\d+$/.test(code) ? 'Код QNAP ' + code + diagnostic : (failure ? failure.message : '');
-                finish((folder ? 'Удаление папки не подтверждено.' : 'Файл остался в папке или список недоступен.') + (detail ? ' ' + detail : ''));
+                finish((folder ? 'Удаление папки не подтверждено.' : 'Файл остался в папке или список недоступен.') + (detail ? ' ' + detail : '') + (folder && !choice.forceDelete ? ' Если корзина недоступна, можно выбрать удаление без корзины.' : ''));
               }); }
               verify(0);
             });
