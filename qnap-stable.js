@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.26';
+  var VERSION = '0.25.27';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -490,8 +490,21 @@
     if (!isFinite(time) || time < 0 || !isFinite(duration) || duration < 0) return;
     if (duration <= 0 || time <= 0) return;
     var data = { time: time, duration: duration, percent: viewedPercent({ percent: percent, time: time, duration: duration }) || 0, updated: Date.now() };
+    var previous = readPlayback(key);
+    if (previous && previous.time === data.time && previous.duration === data.duration && previous.percent === data.percent) return;
     try { window.localStorage.setItem(key, JSON.stringify(data)); } catch (e) {}
     try { Lampa.Storage.set(key, data, true); } catch (e) {}
+  }
+
+  function checkpointPlayback() {
+    var active = activePlayback;
+    if (!active || active.hash == null || active.waiting_for_user || active.stop_recording) return;
+    try {
+      var current = Lampa.Timeline.view(active.hash);
+      if (current && (current.profile || 0) === (active.profile || 0) && Number(current.time) > 0) {
+        rememberPlayback(playbackStorageKey(active.hash, active.profile), current.percent, current.time, current.duration);
+      }
+    } catch (e) {}
   }
 
   function restorePosition(road, saved) {
@@ -568,6 +581,7 @@
       clearInterval(timer);
       timer = null;
       timeline = null;
+      checkpointPlayback();
       activePlayback = null;
     }
 
@@ -580,8 +594,8 @@
     }
 
     events.follow('start', function (event) {
+      var item = event && (event.data || event);
       stop();
-      var item = event && (event.qnapPlayback ? event : event.data);
       if (!item || !item.qnapPlayback || !item.timeline || typeof item.timeline.handler !== 'function') return;
       timeline = item.timeline;
       timeline.qnapResumeTime = Number(timeline.time) || 0;
@@ -594,9 +608,9 @@
     events.follow('destroy', stop);
     events.follow('close', stop);
     document.addEventListener('visibilitychange', function () {
-      if (document.hidden || document.visibilityState === 'hidden') save();
+      if (document.hidden || document.visibilityState === 'hidden') { save(); checkpointPlayback(); }
     });
-    window.addEventListener('pagehide', save);
+    window.addEventListener('pagehide', function () { save(); checkpointPlayback(); });
   }
 
   function makePlayerItem(item, sid, nas) {
