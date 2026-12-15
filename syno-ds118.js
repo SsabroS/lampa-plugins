@@ -2079,13 +2079,13 @@
     function choose(title,key,values,current,suffix){
       return function(){Lampa.Select.show({title:title,items:values.map(function(v){return {title:v+suffix,value:v,selected:v===current};}),onSelect:function(item){if(item)saveSetting('syno_opt_'+key,item.value);showOptimization();},onBack:showOptimization});};
     }
-    Lampa.Select.show({title:'SYNO — Оптимизация',items:[
+    Lampa.Select.show({title:'Syno DS118 — Кинопоиск и кэш',items:[
       {title:'Задержка фактов',subtitle:factsDelay()+' сек.',action:choose('Задержка фактов','facts_delay',[0,1,2,3,5,10],factsDelay(),' сек.')},
       {title:'Срок кеша КиноПоиска',subtitle:kpDays()+' дней',action:choose('Срок кеша','kp_days',[7,30,60,90,180,365],kpDays(),' дней')},
       {title:'Параллельные запросы',subtitle:String(kpParallel()),action:choose('Параллельные запросы','parallel',[1,2,3,4],kpParallel(),'')},
       {title:'Пауза при 403/429',subtitle:kpPause()+' мин.',action:choose('Пауза API','pause',[15,30,60,120,360,1440],kpPause(),' мин.')},
-      {title:'Постоянный кеш MediaInfo',checkbox:true,checked:mediaDiskEnabled(),onCheck:function(item){saveSetting('syno_opt_media_disk',!!item.checked);}},
-      {title:'Статистика кеша',action:function(){var k=setting(kpDiskKey,{})||{},m=setting('syno_media_rows_v1',{})||{};Lampa.Noty.show('КиноПоиск: '+Object.keys(k).length+' · MediaInfo: '+Object.keys(m).length);showOptimization();}}
+      {title:'Постоянный кэш MediaInfo',checkbox:true,checked:mediaDiskEnabled(),onCheck:function(item){saveSetting('syno_opt_media_disk',!!item.checked);}},
+      {title:'Статистика кэша',action:function(){var k=setting(kpDiskKey,{})||{},m=setting('syno_media_rows_v1',{})||{};Lampa.Noty.show('КиноПоиск: '+Object.keys(k).length+' · MediaInfo: '+Object.keys(m).length);showOptimization();}}
     ],onSelect:function(item){if(item&&item.action)item.action();},onBack:showSettings});
   }
   function showSettings() {
@@ -2106,13 +2106,6 @@
         {title:'Сменить учётную запись',action:function(){changeAccount();showMainMenu();}}
       ],showSettings);
     }
-    function playback() {
-      menu(TITLE+' — воспроизведение',[
-        {title:'Постоянные ссылки LAN',subtitle:'Автоматически · сервер 8788'},
-        {title:'Прогресс просмотра',subtitle:'Сервер + локальная копия · автоматически'},
-        {title:'Синхронизация',subtitle:'Интервал задаётся в NAS Media Progress'}
-      ],showSettings);
-    }
     function editDelay() {
       Lampa.Select.show({title:'Задержка MediaInfo',items:INFO_DELAYS.map(function(seconds){
         return {title:seconds+' сек.',selected:seconds===mediaInfoDelay(),seconds:seconds};
@@ -2122,10 +2115,10 @@
       },onBack:appearance});
     }
     function appearance() {
-      menu(TITLE+' — постеры и MediaInfo',[
+      menu(TITLE+' — интерфейс',[
         {title:'Общий кэш постеров на QNAP',checkbox:true,checked:setting('syno_poster_cache_enabled',true)!==false,
           onCheck:function(item){saveSetting('syno_poster_cache_enabled',!!item.checked);}},
-        {title:'Показывать MediaInfo',checkbox:true,checked:mediaInfoEnabled(),
+        {title:'Показывать информационную панель',checkbox:true,checked:mediaInfoEnabled(),
           onCheck:function(item){saveSetting(INFO_ENABLED_KEY,!!item.checked);}},
         {title:'Задержка MediaInfo',subtitle:mediaInfoDelay()+' сек.',action:editDelay}
       ],showSettings);
@@ -2151,8 +2144,7 @@
     }
     menu(TITLE+' — настройки',[
       {title:'Подключение',subtitle:'Адрес, учётная запись и пароль',action:connection},
-      {title:'Воспроизведение и прогресс',action:playback},
-      {title:'Постеры и MediaInfo',action:appearance},
+      {title:'Интерфейс',subtitle:'Постеры и MediaInfo',action:appearance},
       {title:'Кинопоиск и кэш',action:showOptimization},
       {title:'Диагностика сервисов',action:diagnose}
     ],showMainMenu);
