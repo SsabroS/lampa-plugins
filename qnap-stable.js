@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.29';
+  var VERSION = '0.25.30';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -1792,12 +1792,22 @@
             if (url) {
               var image = $('<img alt="" loading="lazy" decoding="async">');
               image.on('load', function () { card.poster.addClass('is-loaded'); });
+              // Shared persistent cache on QNAP; direct source remains the fallback.
+              var posterPath = String(meta.poster_path || '');
+              var cachedUrl = /^\/[A-Za-z0-9_-]{1,160}\.(?:jpg|jpeg|png|webp)$/i.test(posterPath)
+                ? 'http://192.168.1.62:8789/poster/' + posterPath.slice(1) : '';
+              var usingCache = !!cachedUrl;
               image.on('error', function () {
+                if (usingCache) {
+                  usingCache = false;
+                  image.attr('src', url);
+                  return;
+                }
                 card.poster.removeClass('is-loaded');
                 image.remove();
               });
               card.poster.append(image);
-              image.attr('src', url);
+              image.attr('src', cachedUrl || url);
             }
           }
           if (next < cards.length) setTimeout(fill, 0);
