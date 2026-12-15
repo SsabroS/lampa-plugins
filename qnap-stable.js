@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.33';
+  var VERSION = '0.25.34';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -1977,7 +1977,7 @@
               image.on('load', function () { card.poster.addClass('is-loaded'); });
               // Shared persistent cache on QNAP; direct source remains the fallback.
               var posterPath = String(meta.poster_path || '');
-              var cachedUrl = /^\/[A-Za-z0-9_-]{1,160}\.(?:jpg|jpeg|png|webp)$/i.test(posterPath)
+              var cachedUrl = storageGet('qnap_poster_cache_enabled', true) !== false && /^\/[A-Za-z0-9_-]{1,160}\.(?:jpg|jpeg|png|webp)$/i.test(posterPath)
                 ? 'http://192.168.1.62:8789/poster/' + posterPath.slice(1) : '';
               var usingCache = !!cachedUrl;
               image.on('error', function () {
@@ -2382,70 +2382,76 @@
   }
 
   function additionalSettings() {
+    function menu(title,items,back) {
+      Lampa.Select.show({title:title,items:items,onSelect:function(item){
+        if(item && typeof item.action === 'function') item.action();
+      },onBack:back});
+    }
+    function toggle(title,key,defaultValue) {
+      return {title:title,checkbox:true,checked:storageGet(key,defaultValue) === true,
+        onCheck:function(item){storageSet(key,!!item.checked);}};
+    }
+    function connection() {
+      menu('QNAP — подключение',[
+        {title:'Режим подключения',subtitle:savedChoice(CONNECTION_MODE_KEY,CONNECTION_MODES).title,
+          action:function(){selectChoice('Подключение к QNAP',CONNECTION_MODE_KEY,CONNECTION_MODES,connection);}},
+        {title:'Сохранять пароль',checkbox:true,checked:rememberPassword,onCheck:function(item){
+          rememberPassword=!!item.checked; storageSet(REMEMBER_KEY,rememberPassword);
+          if(rememberPassword){persistPassword();}else storageSet(PASSWORD_KEY,'');
+        }},
+        {title:'Ключ локального сервера',subtitle:mediaInfoApiKey?'Сохранён':'Не задан',
+          action:function(){editMediaInfoKey(connection);}}
+      ],show);
+    }
+    function playback() {
+      menu('QNAP — воспроизведение',[
+        {title:'Постоянные ссылки LAN',subtitle:'Автоматически · сервер 8787'},
+        {title:'Прогресс просмотра',subtitle:'Сервер + локальный кэш · автоматически'},
+        {title:'Синхронизация',subtitle:'Интервал задаётся в NAS Media Progress'},
+        toggle('Принудительно встроенный плеер Lampa','qnap_force_inner',false)
+      ],show);
+    }
+    function appearance() {
+      menu('QNAP — постеры и MediaInfo',[
+        toggle('Общий кэш постеров на QNAP','qnap_poster_cache_enabled',true),
+        {title:'Задержка MediaInfo',subtitle:mediaInfoDelay+' сек.',action:function(){editMediaInfoDelay(appearance);}},
+        {title:'Скрытые папки',action:restoreHiddenFolders}
+      ],show);
+    }
+    function kinopoisk() {
+      menu('QNAP — Кинопоиск',[
+        {title:'Ключ API Кинопоиска',subtitle:kpApiKey?'Сохранён':'Не задан',action:function(){editKpApiKey(kinopoisk);}},
+        {title:'Дополнительные параметры кэша',action:function(){kpOptimizationSettings(kinopoisk);}}
+      ],show);
+    }
+    function diagnose() {
+      var jobs=[
+        {title:'MediaInfo / сервер',url:MEDIA_INFO_HOST+'/health?'+encodeQuery({key:mediaInfoApiKey})},
+        {title:'Прогресс',url:MEDIA_INFO_HOST+'/progress/history?'+encodeQuery({key:mediaInfoApiKey,paths:'[]'})},
+        {title:'Кэш постеров',url:'http://192.168.1.62:8789/health'}
+      ], results=[], index=0;
+      function next() {
+        if(index>=jobs.length){menu('QNAP — диагностика',results.concat([{title:'Повторить проверку',action:diagnose}]),show);return;}
+        var job=jobs[index++],done=false,timer=setTimeout(function(){finish(null);},3500);
+        function finish(raw){if(done)return;done=true;clearTimeout(timer);var ok=false;
+          try{ok=parseJson(raw).ok===true;}catch(e){}
+          results.push({title:job.title,subtitle:ok?'Работает':'Недоступен / проверь настройки'});next();
+        }
+        try{
+          if(Lampa.Reguest){var net=new Lampa.Reguest();net.timeout(3000);net.native(job.url,finish,function(){finish(null);},null,{dataType:'text'});}
+          else $.ajax({url:job.url,dataType:'text',timeout:3000}).done(finish).fail(function(){finish(null);});
+        }catch(e){finish(null);}
+      }
+      next();
+    }
     function show() {
-      Lampa.Select.show({
-        title: 'Дополнительные параметры',
-        items: [
-          {
-            title: 'Всегда использовать встроенный плеер Lampa для QNAP',
-            checkbox: true,
-            checked: storageGet('qnap_force_inner', false) === true,
-            onCheck: function (item) { storageSet('qnap_force_inner', !!item.checked); }
-          },
-          {
-            title: 'Сохранять пароль',
-            checkbox: true,
-            checked: rememberPassword,
-            onCheck: function (item) {
-              rememberPassword = !!item.checked;
-              storageSet(REMEMBER_KEY, rememberPassword);
-              if (rememberPassword) {
-                var saved = persistPassword();
-                note(qnapPassword
-                  ? (saved ? 'Сохранение пароля включено' : 'Не удалось подтвердить сохранение пароля')
-                  : 'Сохранение включено: пароль запишется после следующего входа');
-              } else {
-                storageSet(PASSWORD_KEY, '');
-                note('Сохранение пароля выключено');
-              }
-            }
-          },
-          { title: 'Подключение к QNAP', subtitle: savedChoice(CONNECTION_MODE_KEY, CONNECTION_MODES).title, action: 'connection_mode' },
-          { title: 'Ключ API Кинопоиска', subtitle: kpApiKey ? 'Ключ сохранён' : 'Ключ не задан', action: 'kp_api_key' },
-          { title: 'Оптимизация Кинопоиска', action: 'kp_optimization' },
-          { title: 'Задержка MediaInfo', subtitle: mediaInfoDelay + ' сек.', action: 'mediainfo_delay' },
-          { title: 'Ключ MediaInfo API', subtitle: mediaInfoApiKey ? 'Ключ сохранён' : 'Не задан', action: 'mediainfo_key' },
-          { title: 'Проверить MediaInfo', action: 'mediainfo_test' },
-          { title: 'Управление скрытыми папками', action: 'hidden' }
-        ],
-        onSelect: function (item) {
-          if (item.action === 'remember') {
-            rememberPassword = !rememberPassword;
-            storageSet(REMEMBER_KEY, rememberPassword);
-            if (rememberPassword) {
-              if (qnapPassword) storageSet(PASSWORD_KEY, qnapPassword);
-            } else {
-              storageSet(PASSWORD_KEY, '');
-            }
-            show();
-          } else if (item.action === 'connection_mode') {
-            selectChoice('Подключение к QNAP', CONNECTION_MODE_KEY, CONNECTION_MODES, show);
-          } else if (item.action === 'kp_api_key') {
-            editKpApiKey(show);
-          } else if (item.action === 'kp_optimization') {
-            kpOptimizationSettings(show);
-          } else if (item.action === 'mediainfo_delay') {
-            editMediaInfoDelay(show);
-          } else if (item.action === 'mediainfo_key') {
-            editMediaInfoKey(show);
-          } else if (item.action === 'mediainfo_test') {
-            checkMediaInfo(show);
-          } else if (item.action === 'hidden') {
-            restoreHiddenFolders();
-          }
-        },
-        onBack: function () { Lampa.Controller.toggle('menu'); }
-      });
+      menu('QNAP — настройки',[
+        {title:'Подключение',subtitle:'LAN, HTTPS, пароль и ключ',action:connection},
+        {title:'Воспроизведение и прогресс',action:playback},
+        {title:'Постеры, MediaInfo и папки',action:appearance},
+        {title:'Кинопоиск',action:kinopoisk},
+        {title:'Диагностика сервисов',action:diagnose}
+      ],mainMenu);
     }
     show();
   }
@@ -2460,7 +2466,7 @@
           action: function () { connect(NAS); }
         },
         {
-          title: 'Дополнительные параметры',
+          title: 'Настройки',
           action: additionalSettings
         }
       ],
