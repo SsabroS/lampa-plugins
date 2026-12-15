@@ -66,6 +66,32 @@
     }
   }
 
+  function hiddenFolderKey() { return 'syno_ds118_hidden_folders_' + origin; }
+  function hiddenFolders() {
+    var value = setting(hiddenFolderKey(), []);
+    return Array.isArray(value) ? value.filter(function(path){return typeof path === 'string' && path.indexOf(VIDEO_ROOT + '/') === 0 && isVideoPath(path);}) : [];
+  }
+  function hideFolder(entry, done) {
+    var list = hiddenFolders();
+    if (list.indexOf(entry.path) < 0) list.push(entry.path);
+    if (saveSetting(hiddenFolderKey(),list)) {
+      Lampa.Noty.show('Папка скрыта: ' + entry.title);
+      done();
+    }
+  }
+  function restoreHiddenFolders(back) {
+    var list = hiddenFolders();
+    if (!list.length) { Lampa.Noty.show('Скрытых папок нет'); back(); return; }
+    var items = [{title:'Показать все скрытые папки',restoreAll:true}];
+    list.forEach(function(path){items.push({title:path.split('/').pop(),subtitle:path,path:path});});
+    Lampa.Select.show({title:'Скрытые папки Synology',items:items,onSelect:function(choice){
+      if (choice && (choice.restoreAll || choice.path)) {
+        if (saveSetting(hiddenFolderKey(),choice.restoreAll ? [] : hiddenFolders().filter(function(path){return path!==choice.path;}))) Lampa.Noty.show('Папки восстановлены');
+      }
+      back();
+    },onBack:back});
+  }
+
   function savedOrigin() {
     return normalizeOrigin(setting(ADDRESS_KEY, ''));
   }
@@ -1649,6 +1675,20 @@
       }, mediaInfoDelay() * 1000);
     }
 
+    function folderActions(entry,item) {
+      if (pendingRemoval) return;
+      var current = requestId;
+      var items = [{title:'Скрыть папку',hide:true}];
+      if (deletableFolder(entry)) items.push({title:'Удалить папку',remove:true});
+      items.push({title:'Отмена',selected:true});
+      Lampa.Select.show({title:titleForDialog(entry.title),items:items,onSelect:function(choice){
+        Lampa.Controller.toggle('content');
+        if (!choice || current!==requestId || pendingRemoval) return;
+        if (choice.hide) hideFolder(entry,load);
+        else if (choice.remove) setTimeout(function(){if(current===requestId) confirmRemoval(entry,item);},100);
+      },onBack:function(){Lampa.Controller.toggle('content');}});
+    }
+
     function confirmRemoval(entry, item) {
       if (pendingRemoval) return;
       var operation = { folderLoad: requestId, current: session };
@@ -1801,8 +1841,8 @@
       });
       if (entry && !entry.folder) {
         item.on('hover:long', function () { enterPanel(entry, item[0]); });
-      } else if (entry && deletableFolder(entry)) {
-        item.on('hover:long', function () { confirmRemoval(entry, item[0]); });
+      } else if (entry && entry.folder) {
+        item.on('hover:long', function () { folderActions(entry, item[0]); });
       }
       item.on('hover:enter', function () {
         if (!pendingRemoval) action();
@@ -1990,6 +2030,8 @@
             return;
           }
           body.empty();
+          var hidden = hiddenFolders();
+          entries = entries.filter(function(entry){return !entry.folder || hidden.indexOf(entry.path) < 0;});
           drawSection('Папки', entries.filter(function (entry) { return entry.folder; }), folder);
           drawSection('Видео', entries.filter(function (entry) { return !entry.folder; }), folder);
           if (!entries.length) status('В папке нет видео или подпапок.');
@@ -2151,7 +2193,8 @@
           onCheck:function(item){saveSetting('syno_poster_cache_enabled',!!item.checked);}},
         {title:'Показывать информационную панель',checkbox:true,checked:mediaInfoEnabled(),
           onCheck:function(item){saveSetting(INFO_ENABLED_KEY,!!item.checked);}},
-        {title:'Задержка MediaInfo',subtitle:mediaInfoDelay()+' сек.',action:editDelay}
+        {title:'Задержка MediaInfo',subtitle:mediaInfoDelay()+' сек.',action:editDelay},
+        {title:'Скрытые папки',subtitle:String(hiddenFolders().length),action:function(){restoreHiddenFolders(appearance);}}
       ],showSettings);
     }
     function diagnose() {
