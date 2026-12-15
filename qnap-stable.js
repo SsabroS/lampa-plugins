@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.25';
+  var VERSION = '0.25.26';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -1584,7 +1584,8 @@
               path: entry.parentPath,
               file_total: 1,
               file_name: entry.name,
-              v: 1
+              v: 1,
+              force: 1
             }, function (failure, raw) {
               var result;
               try { result = typeof raw === 'string' ? parseJson(raw) : raw; } catch (e) {}
@@ -1597,7 +1598,7 @@
                   return finish('Файл больше не отображается в папке QNAP', true);
                 }
                 if (code === '17') return finish('Сеанс QNAP истёк. Повтори удаление.');
-                if (code === '1' && attempt < 15) return setTimeout(function () {
+                if (code === '1' && attempt < 2) return setTimeout(function () {
                   if (result && /^\d+$/.test(String(result.pid || ''))) {
                     httpGet(nas, '/cgi-bin/filemanager/utilRequest.cgi', {func:'get_delete_status',sid:sid,pid:result.pid}, function () { verify(attempt + 1); });
                   } else verify(attempt + 1);
