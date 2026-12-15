@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.27';
+  var VERSION = '0.25.28';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -479,12 +479,29 @@
   }
 
   var activePlayback = null;
+  var diagKey = 'qnap_progress_diagnostic_v1';
+  var diagRows = storageGet(diagKey, []);
+  try { diagRows = JSON.parse(localStorage.getItem(diagKey) || 'null') || diagRows; } catch(e) {}
+  if (!Array.isArray(diagRows)) diagRows = [];
+  function progressDiag(type, hash, road, extra) {
+    var row = type + ' h=' + String(hash == null ? '-' : hash) + ' t=' + String(road && road.time) + ' d=' + String(road && road.duration) + ' p=' + String(road && road.percent) + (extra ? ' ' + extra : '');
+    if (diagRows.length && diagRows[diagRows.length-1].indexOf(row) >= 0) return;
+    diagRows.push(new Date().toISOString().slice(11,19) + ' ' + row);
+    if (diagRows.length > 60) diagRows.shift();
+    try { localStorage.setItem(diagKey, JSON.stringify(diagRows)); } catch(e) {}
+    try { Lampa.Storage.set(diagKey, diagRows.slice()); } catch(e) {}
+  }
+  function showProgressDiag() {
+    Lampa.Select.show({title:'Диагностика прогресса ' + VERSION, items: diagRows.slice().reverse().map(function(row){return {title:row};}).concat([{title:'Очистить журнал',clear:true}]), onSelect:function(item){if(item.clear){diagRows=[];try{localStorage.removeItem(diagKey);}catch(e){}storageSet(diagKey,[]);}showProgressDiag();},onBack:mainMenu});
+  }
+  progressDiag('BOOT', '-', null, VERSION);
   function readPlayback(key) {
     var saved = storageGet(key, null);
     try { var local = JSON.parse(window.localStorage.getItem(key) || 'null'); if (local && (!saved || local.updated > saved.updated)) saved = local; } catch (e) {}
     return saved;
   }
   function rememberPlayback(key, percent, time, duration) {
+    progressDiag('SAVE-IN', key, {time:time,duration:duration,percent:percent});
     time = Number(time);
     duration = Number(duration);
     if (!isFinite(time) || time < 0 || !isFinite(duration) || duration < 0) return;
@@ -492,8 +509,8 @@
     var data = { time: time, duration: duration, percent: viewedPercent({ percent: percent, time: time, duration: duration }) || 0, updated: Date.now() };
     var previous = readPlayback(key);
     if (previous && previous.time === data.time && previous.duration === data.duration && previous.percent === data.percent) return;
-    try { window.localStorage.setItem(key, JSON.stringify(data)); } catch (e) {}
-    try { Lampa.Storage.set(key, data, true); } catch (e) {}
+    try { window.localStorage.setItem(key, JSON.stringify(data)); progressDiag('LOCAL-OK',key,data); } catch (e) {progressDiag('LOCAL-ERR',key,data,String(e));}
+    try { Lampa.Storage.set(key, data, true); progressDiag('STORAGE-OK',key,data); } catch (e) {progressDiag('STORAGE-ERR',key,data,String(e));}
   }
 
   function checkpointPlayback() {
@@ -526,6 +543,7 @@
         var key = playbackStorageKey(hash, timeline.profile);
         var saved = readPlayback(key);
         restorePosition(timeline, saved);
+        if (saved || (activePlayback && String(activePlayback.hash) === String(hash))) progressDiag('READ',hash,timeline,'stored='+(saved && saved.time));
         return timeline;
       }
     } catch (e) {}
@@ -548,11 +566,13 @@
     });
     var originalUpdate = api && api.update;
     if (typeof originalUpdate === 'function') api.update = function (data) {
+      progressDiag('UPDATE', data && data.hash, data, 'active=' + (activePlayback && activePlayback.hash));
       if (activePlayback && data && String(data.hash) === String(activePlayback.hash)) rememberPlayback(playbackStorageKey(activePlayback.hash, activePlayback.profile), data.percent, data.time, data.duration);
       return originalUpdate.apply(this, arguments);
     };
     if (api && api.listener && typeof api.listener.follow === 'function') api.listener.follow('update', function (event) {
       var data = event && (event.data || event);
+      progressDiag('EVENT', data && data.hash, data && data.road, 'active=' + (activePlayback && activePlayback.hash));
       if (activePlayback && data && data.road && String(data.hash) === String(activePlayback.hash)) rememberPlayback(playbackStorageKey(activePlayback.hash, activePlayback.profile), data.road.percent, data.road.time, data.road.duration);
     });
     var timeline = null;
@@ -691,6 +711,7 @@
         video.playlist = [{ url: video.url, title: video.title, timeline: video.timeline }];
       }
       activePlayback = video.timeline || null;
+      progressDiag('PLAY',activePlayback && activePlayback.hash,activePlayback);
       Lampa.Player.play(video);
       if (queue.length) Lampa.Player.playlist(queue);
     });
@@ -2186,7 +2207,8 @@
         {
           title: 'Дополнительные параметры',
           action: additionalSettings
-        }
+        },
+        {title:'Диагностика прогресса',action:showProgressDiag}
       ],
       onSelect: function (item) { if (item && item.action) item.action(); },
       onBack: function () { Lampa.Controller.toggle('menu'); }
