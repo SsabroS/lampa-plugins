@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.37';
+  var VERSION = '0.25.38';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -179,6 +179,39 @@
       return;
     }
     callback(new Error('Нет доступного HTTP-клиента Lampa'));
+  }
+
+  // File Station deletion requires POST (GET returns QTS status 25).
+  function httpPost(nas, path, params, callback) {
+    var url = nas.host + path;
+    var body = encodeQuery(params);
+    var done = false;
+    function finish(error, raw) {
+      if (done) return;
+      done = true;
+      callback(error, raw);
+    }
+    if (Lampa.Reguest) {
+      try {
+        var client = new Lampa.Reguest();
+        if (typeof client.native === 'function') {
+          client.timeout(20000);
+          client.native(url, function(raw){finish(null,raw);}, function(err,code){finish(new Error(errorText(err,code)));}, body, {type:'POST',dataType:'text',contentType:'application/x-www-form-urlencoded; charset=UTF-8',timeout:20000});
+          return;
+        }
+      } catch(e) {
+        // Do not automatically replay a destructive request after an uncertain dispatch.
+        finish(new Error('Не удалось отправить запрос удаления QNAP.'));
+        return;
+      }
+    }
+    if (window.$ && $.ajax) {
+      $.ajax({url:url,type:'POST',data:body,contentType:'application/x-www-form-urlencoded; charset=UTF-8',dataType:'text',timeout:20000})
+        .done(function(raw){finish(null,raw);})
+        .fail(function(xhr,status,err){finish(new Error(errorText(xhr,status)||err||'HTTP request failed'));});
+      return;
+    }
+    finish(new Error('Нет доступного HTTP-клиента для удаления.'));
   }
 
   function mediaInfoGet(path, params, callback, timeoutMs, isolated) {
@@ -1861,7 +1894,7 @@
             if (sessions[nas.host] && sessions[nas.host].sid) sid = sessions[nas.host].sid;
             var params = {func:'delete',sid:sid,path:entry.parentPath,file_total:1,file_name:entry.name,v:1};
             if (!folder || choice.forceDelete) params.force = 1;
-            httpGet(nas, '/cgi-bin/filemanager/utilRequest.cgi', params, function (failure, raw) {
+            httpPost(nas, '/cgi-bin/filemanager/utilRequest.cgi', params, function (failure, raw) {
               var result;
               try { result = typeof raw === 'string' ? parseJson(raw) : raw; } catch (e) {}
               var code = result ? String(result.status) : '';
@@ -1881,7 +1914,7 @@
                 var reason = result && (result.error_code || result.errorCode || result.errno || result.message || result.error);
                 // Only expose numeric firmware error values. Messages may include paths or session data.
                 var diagnostic = /^-?\d+$/.test(String(reason)) ? ', ошибка ' + reason : '';
-                var detail = /^\d+$/.test(code) ? 'Код QNAP ' + code + diagnostic : (failure ? failure.message : '');
+                var detail = code === '25' ? 'Код QNAP 25: целевой каталог недоступен.' : (/^\d+$/.test(code) ? 'Код QNAP ' + code + diagnostic : (failure ? 'Ошибка HTTP-запроса' : ''));
                 finish((folder ? 'Удаление папки не подтверждено.' : 'Файл остался в папке или список недоступен.') + (detail ? ' ' + detail : '') + (folder && !choice.forceDelete ? ' Если корзина недоступна, можно выбрать удаление без корзины.' : ''));
               }); }
               verify(0);
