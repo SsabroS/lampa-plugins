@@ -4,7 +4,7 @@
   if (!window.Lampa || window.__qnap_syno_test_loaded) return;
   window.__qnap_syno_test_loaded = true;
 
-  var VERSION = '0.25.34';
+  var VERSION = '0.25.35';
   var QNAP_USER = 'SsabroS';
   // В автоматическом режиме сначала пробуем LAN, затем внешний HTTPS.
   var NAS = {
@@ -430,10 +430,11 @@
     });
   }
 
-  function restoreHiddenFolders() {
+  function restoreHiddenFolders(back) {
     var list = hiddenFolders();
     if (!list.length) {
       note('Скрытых папок нет');
+      if (back) back();
       return;
     }
 
@@ -455,9 +456,9 @@
           }));
           note('Папка восстановлена: ' + baseName(item.restorePath));
         }
-        Lampa.Controller.toggle('content');
+        if (back) back(); else Lampa.Controller.toggle('content');
       },
-      onBack: function () { Lampa.Controller.toggle('content'); }
+      onBack: function () { if (back) back(); else Lampa.Controller.toggle('content'); }
     });
   }
 
@@ -1775,6 +1776,7 @@
       activeProbe = probe;
       showInfo(entry, basic, mediaInfoApiKey ? '' : 'Задай ключ MediaInfo в дополнительных параметрах.');
       if (!mediaInfoApiKey) return;
+      if (storageGet('qnap_auto_probe', true) === false) { showInfo(entry, basic, 'Автозагрузка MediaInfo отключена в настройках.'); return; }
       infoTimer = setTimeout(function () {
         if (probe.cancelled) return;
         showInfo(entry, basic, 'Читаю характеристики…');
@@ -2399,29 +2401,23 @@
           rememberPassword=!!item.checked; storageSet(REMEMBER_KEY,rememberPassword);
           if(rememberPassword){persistPassword();}else storageSet(PASSWORD_KEY,'');
         }},
-        {title:'Ключ локального сервера',subtitle:mediaInfoApiKey?'Сохранён':'Не задан',
+        {title:'Ключ MediaInfo и прогресса',subtitle:mediaInfoApiKey?'Сохранён':'Не задан',
           action:function(){editMediaInfoKey(connection);}}
       ],show);
     }
-    function playback() {
-      menu('QNAP — воспроизведение',[
-        {title:'Постоянные ссылки LAN',subtitle:'Автоматически · сервер 8787'},
-        {title:'Прогресс просмотра',subtitle:'Сервер + локальный кэш · автоматически'},
-        {title:'Синхронизация',subtitle:'Интервал задаётся в NAS Media Progress'},
-        toggle('Принудительно встроенный плеер Lampa','qnap_force_inner',false)
-      ],show);
-    }
     function appearance() {
-      menu('QNAP — постеры и MediaInfo',[
+      menu('QNAP — интерфейс',[
         toggle('Общий кэш постеров на QNAP','qnap_poster_cache_enabled',true),
+        toggle('Автозагрузка MediaInfo при выборе фильма','qnap_auto_probe',true),
         {title:'Задержка MediaInfo',subtitle:mediaInfoDelay+' сек.',action:function(){editMediaInfoDelay(appearance);}},
-        {title:'Скрытые папки',action:restoreHiddenFolders}
+        toggle('Принудительно встроенный плеер Lampa','qnap_force_inner',false),
+        {title:'Скрытые папки',subtitle:String(hiddenFolders().length),action:function(){restoreHiddenFolders(appearance);}}
       ],show);
     }
     function kinopoisk() {
       menu('QNAP — Кинопоиск',[
         {title:'Ключ API Кинопоиска',subtitle:kpApiKey?'Сохранён':'Не задан',action:function(){editKpApiKey(kinopoisk);}},
-        {title:'Дополнительные параметры кэша',action:function(){kpOptimizationSettings(kinopoisk);}}
+        {title:'Параметры кэша и запросов',action:function(){kpOptimizationSettings(kinopoisk);}}
       ],show);
     }
     function diagnose() {
@@ -2434,7 +2430,7 @@
         if(index>=jobs.length){menu('QNAP — диагностика',results.concat([{title:'Повторить проверку',action:diagnose}]),show);return;}
         var job=jobs[index++],done=false,timer=setTimeout(function(){finish(null);},3500);
         function finish(raw){if(done)return;done=true;clearTimeout(timer);var ok=false;
-          try{ok=parseJson(raw).ok===true;}catch(e){}
+          try{var reply=typeof raw==='string'?parseJson(raw):raw;ok=!!reply&&reply.ok===true&&(job.title!=='Прогресс'||Array.isArray(reply.rows));}catch(e){}
           results.push({title:job.title,subtitle:ok?'Работает':'Недоступен / проверь настройки'});next();
         }
         try{
@@ -2447,9 +2443,8 @@
     function show() {
       menu('QNAP — настройки',[
         {title:'Подключение',subtitle:'LAN, HTTPS, пароль и ключ',action:connection},
-        {title:'Воспроизведение и прогресс',action:playback},
-        {title:'Постеры, MediaInfo и папки',action:appearance},
-        {title:'Кинопоиск',action:kinopoisk},
+        {title:'Интерфейс и плеер',subtitle:'Постеры, MediaInfo, плеер и папки',action:appearance},
+        {title:'Кинопоиск и кэш',action:kinopoisk},
         {title:'Диагностика сервисов',action:diagnose}
       ],mainMenu);
     }
