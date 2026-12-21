@@ -9726,6 +9726,15 @@ function _jopaPages(html, page, itemsLen) {
     }
 
     function openVideo(video) {
+        // Android: launch VK's direct MP4/HLS stream from the catalog,
+        // without pushing the redundant intermediate WatchPage.
+        if (isAndroidLampa()) {
+            playNativeVK(video, function (err) {
+                Lampa.Noty.show('VK Видео: ' + (err && err.message || 'Прямой поток недоступен'));
+            });
+            return;
+        }
+        // Keep the embedded player for non-Android builds.
         Lampa.Activity.push({component: 'dashenka_vkvideo18_video', title: video.title, item_id: video.id, url: '', page: 1});
     }
 
