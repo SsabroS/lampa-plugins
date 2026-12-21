@@ -9956,8 +9956,12 @@ function _jopaPages(html, page, itemsLen) {
             }
 
             meta.textContent = this.data.author;
-            var player = this.data.player;
-            $(this.html).on('hover:long', function () { vkActions(player); });
+            // Direct Android playback needs no VK external-open menu on long press.
+            // Retain the fallback action only for non-Android embedded playback.
+            if (!isAndroidLampa()) {
+                var player = this.data.player;
+                $(this.html).on('hover:long', function () { vkActions(player); });
+            }
         }
     };
 
